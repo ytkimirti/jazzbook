@@ -165,6 +165,8 @@ export interface MeasureInput {
   final?: boolean // last bar before the ending
   /** beats (from this bar's start) where chords start over the next bars, for matching comping figures */
   ahead?: number[]
+  /** beat (from this bar's start, strictly > beats) where the next bar first changes chord or breaks to N.C. */
+  nextStop?: number
   /** playable MIDI [lo, hi] bounds of the selected chords instrument, so voicings never octave-fold on playback */
   chordsRange?: [number, number]
 }
@@ -725,19 +727,29 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     if (figures && compFromCorpus && mode !== 'ballad' && c.beat === 0 && chords.length === 1 && m.bass !== false && !m.first && !m.final && compEmpty === 0) continue
     // sparse comping lets the bass state some changes alone, when there is a bass (never two empty bars in a row, and not in slow ballads)
     if (figures && mode !== 'ballad' && (m.density ?? 0) < 0 && m.bass !== false && !m.first && compEmpty === 0 && rand() < .5) continue
-    // a change the figure missed: push it, answer just after it, or land on it
+    // a change the figure missed: push it, answer just after it, or land on it (never clashing with a tied chord from the previous bar)
+    const tiedAt = (x: number) => compTie && x < compTieUntil - .08
     const push = c.beat >= 1 ? eighthAt(c.beat - 1) : -1
     const late = c.beats > 1 ? eighthAt(c.beat) : -1
     const off2 = c.beat === 0 && c.beats >= 2 ? 1 : -1
     const r = rand()
-    const t = r < .45 && spaceAt(push) && harmonyAt(push) === c.chord ? push
-      : r < .68 && spaceAt(off2) && harmonyAt(off2) === c.chord ? off2
-        : r > .80 && spaceAt(late) && harmonyAt(late) === c.chord ? late : c.beat
+    const canPush = !tiedAt(push) && spaceAt(push) && harmonyAt(push) === c.chord
+    const canLate = !tiedAt(late) && spaceAt(late) && harmonyAt(late) === c.chord
+    const canOff2 = !tiedAt(off2) && spaceAt(off2) && harmonyAt(off2) === c.chord
+    let t = canPush && r < .45 ? push
+      : canLate && (canPush ? r > .82 : r < .45) ? late
+        : canOff2 && r < .76 ? off2 : c.beat
+    if (tiedAt(t)) {
+      if (canLate) t = late
+      else if (canOff2) t = off2
+      else continue
+    }
     if (spaceAt(t)) hits.push(t)
   }
 
   hits.sort((a, b) => a - b)
   compEmpty = hits.length ? 0 : compEmpty + 1
+  if (!hits.length) prevWasPickup = false
   // Smooth 8-bar phrase arch: gentle contour in the warm comping zone instead of abrupt 4-bar register jumps
   const barIn8 = m.barInPhrase % 8
   if (m.first || barIn8 === 0) {
@@ -763,12 +775,13 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     compPocket = Math.max(-.014, Math.min(.024, compPocket * .58 + (rand() - .42) * .018))
     const time = Math.max(0, t + (compPocket + (rand() - .5) * .012) * pocketScale)
     const up = t % 1 > .2
-    // True held-anticipation boundary: use m.ahead so a pushed "and of 4" rings into beats 1-2 of the next bar without swallowing it
+    // True held-anticipation boundary: pushed chords ring into beats 1-2 of the next bar; non-push repeated chords carry smoothly over the barline without blocking next bar's upbeats
     let boundary = m.chords[harmony + 1]?.beat
     if (boundary === undefined) {
       if (!m.blockEnd && (push || (m.next && keyOf(m.next) === k))) {
-        const nextBarChg = m.ahead?.find((x) => x > B + .01) ?? (B + B)
-        boundary = Math.min(nextBarChg, B + Math.min(2.1, B * .52))
+        const nextBarChg = m.nextStop ?? m.ahead?.find((x) => x > B + .01) ?? (B + B)
+        const maxOver = push ? Math.min(2.1, B * .52) : Math.min(.50, B * .22)
+        boundary = Math.min(nextBarChg, B + maxOver)
       } else {
         boundary = B
       }
@@ -810,15 +823,17 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
         : mode === 'waltz' ? (gapSinceLast <= 1.6 ? .28 : .10)
           : mode === 'ballad' ? (gapSinceLast <= 1.6 ? .16 : .05)
             : (gapSinceLast <= 1.1 ? .32 : gapSinceLast <= 2.2 ? .14 : .04)
-    const holdShape = same && prevVoicing && rand() < holdProb * (RHYTHM_TUNING.corpus ? CORPUS_TUNING.hold : 1)
+    const maxTop = mode === 'ballad' ? 73 : 77
+    const holdShape = same && prevVoicing && prevVoicing[prevVoicing.length - 1] <= maxTop && rand() < holdProb * (RHYTHM_TUNING.corpus ? CORPUS_TUNING.hold : 1)
     sameHoldStreak = holdShape ? sameHoldStreak + 1 : 0
-    const voiceCtx = { prevChord: compPrevChord, sameGap: gapSinceLast, maxTop: mode === 'ballad' ? 73 : 77 }
-    const notes = holdShape ? prevVoicing! : (RHYTHM_TUNING.corpus ? corpusVoice(c, prevVoicing, center, same, rand, m.rich, nextChord, m.chordsRange, voiceCtx) : null) ?? swingVoice(c, prevVoicing, size, top, spread, same, rand, m.chordsRange)
+    const voiceCtx = { prevChord: compPrevChord, sameGap: gapSinceLast, maxTop }
+    const fallbackRange: [number, number] = [m.chordsRange ? m.chordsRange[0] : 40, Math.min(m.chordsRange ? m.chordsRange[1] : 85, maxTop)]
+    const notes = holdShape ? prevVoicing! : (RHYTHM_TUNING.corpus ? corpusVoice(c, prevVoicing, center, same, rand, m.rich, nextChord, m.chordsRange, voiceCtx) : null) ?? swingVoice(c, prevVoicing, size, top, spread, same, rand, fallbackRange)
     prevVoicing = notes
     prevVoiced = k
     compPrevChord = c
     compLast = t
-    if (push && d + time > B + .06) {
+    if (d + time > B + .06) {
       compTie = true
       compTieUntil = Math.max(compTieUntil, d + time - B)
     }
@@ -826,7 +841,7 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     // Smooth AR(1) expressive velocity phrasing + short-pickup -> warm-arrival gesture contrast
     const nextHitGap = (hits[i + 1] ?? boundary) - t
     const isShortPickup = d < .40 && nextHitGap <= 1.05 && !push
-    const arrivalBoost = prevWasPickup ? .038 : 0
+    const arrivalBoost = prevWasPickup && gapSinceLast <= 1.5 ? .038 : 0
     prevWasPickup = isShortPickup
     const accentBoost = ((m.first && t < .1) || push ? .034 : 0) + arrivalBoost - (isShortPickup ? .026 : 0)
     compVel = Math.max(-.08, Math.min(.09, compVel * .70 + (rand() + rand() - 1) * .042))

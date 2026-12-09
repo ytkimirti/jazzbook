@@ -350,11 +350,17 @@ export function buildPerformance(song: Song, s: PlaySettings, startAt = 0, first
       ? isTrade(nextSlot)
       : forever && !slot.intro && drumsFour(chorus + 1, 0) // an endless block ends at the end of a chorus
     const newGroup = !nextSlot || group(nextSlot) !== group(slot)
-    // where chords start over this bar and the next ones, for the pianist's two-bar figures
+    // where chords start over this bar and the next ones, for the pianist's two-bar figures,
+    // plus the first beat strictly past this bar where harmony changes or breaks to N.C.
     const ahead: number[] = []
+    let nextStop: number | undefined
     for (let j = i, off = 0; j < slots.length && off < 12; j++) {
       const am = measures[slots[j].measure]
-      for (const c of j === i ? effective : resolvedChords(measures, slots[j].measure)) if (c.chord && c.cell !== -1) ahead.push(off + c.beat)
+      for (const c of j === i ? effective : resolvedChords(measures, slots[j].measure)) {
+        if (c.cell === -1) continue
+        if (c.chord) ahead.push(off + c.beat)
+        if (nextStop === undefined && off + c.beat > m.beats + 0.01) nextStop = off + c.beat
+      }
       off += am.beats
     }
     // long notes: how far the bar's last chord rings on through the next bars of this chorus, to the next change
@@ -381,6 +387,7 @@ export function buildPerformance(song: Song, s: PlaySettings, startAt = 0, first
       style,
       {
         ahead,
+        nextStop,
         chordsRange,
         chords: effective,
         beats: m.beats,

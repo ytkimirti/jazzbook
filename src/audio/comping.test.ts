@@ -530,9 +530,9 @@ describe('voicings from the recorded pianist', () => {
         const perf = buildPerformance(song, { ...DEFAULT_SETTINGS, countIn: 'off', repeats: 2, style, tempo, barLength })
         const comp = perf.events.filter((e) => e.kind === 'note' && e.track === 'chords') as { time: number; midi: number; dur: number }[]
         expect(comp.length, `${title} barLength=${barLength}`).toBeGreaterThan(40)
-        // no duplicate MIDI pitch struck simultaneously
+        // no duplicate MIDI pitch struck simultaneously (55 ms covers rolled ballad chords)
         for (let i = 1; i < comp.length; i++)
-          for (let j = i - 1; j >= 0 && comp[i].time - comp[j].time < 0.04; j--)
+          for (let j = i - 1; j >= 0 && comp[i].time - comp[j].time < 0.055; j--)
             expect(comp[j].midi, `${title} dup`).not.toBe(comp[i].midi)
         // in slow ballads, no full 4-beat bar with a new harmony goes completely silent (normal or sparse)
         if (style === 'Jazz-Ballad Swing' && barLength === 1) {
@@ -604,6 +604,33 @@ describe('voicings from the recorded pianist', () => {
       expect(ns[ns.length - 1]).toBeLessThanOrEqual(73)
       const gapBeats = i + 1 < bbHits.length ? (bbHits[i + 1].t - bbHits[i].t) / bbSpb : 4
       if (gapBeats >= 0.75) expect(bbHits[i].dur / bbSpb).toBeGreaterThanOrEqual(0.42)
+    }
+    // Tritone-sub guide-tone resolution (Db7 -> C^7): rewards resolving 3rd->3rd (F->E) rather than penalizing 3rds
+    const prevDb7 = [53, 59, 63, 68] // F3 B3 Eb4 Ab4
+    let withThirdTri = 0, withThirdNone = 0
+    for (let k = 0; k < 200; k++) {
+      const v1 = corpusVoice(ch('C^7'), prevDb7, 60, false, random, false, null, undefined, { prevChord: ch('Db7') })!
+      const v0 = corpusVoice(ch('C^7'), prevDb7, 60, false, random, false, null, undefined, { prevChord: null })!
+      if (v1.some((n) => n % 12 === 4)) withThirdTri++
+      if (v0.some((n) => n % 12 === 4)) withThirdNone++
+    }
+    expect(withThirdTri).toBeGreaterThanOrEqual(withThirdNone - 5)
+    // Non-push cross-bar ties never overlap a re-strike, and fallback voicings obey ballad maxTop & span <= 22
+    for (const [title, style, tempo, barLength, rich] of [
+      ['For Minors Only', 'Jazz-Ballad Swing', 65, 1, false],
+      ['A Shade Of Jade', 'Jazz-Ballad Swing', 65, 1, false],
+      ['Afro Blue', 'Jazz-Waltz', 150, 1, false],
+      ['Lush Life', 'Jazz-Medium Swing', 140, 1, true],
+    ] as const) {
+      const song = songs.find((s) => s.title === title)!
+      const p = buildPerformance(song, { ...DEFAULT_SETTINGS, countIn: 'off', repeats: 2, style, tempo, barLength, rich })
+      const hs = groupHits(p.events.filter((e) => e.kind === 'note' && e.track === 'chords') as { time: number; midi: number; dur: number; vel: number }[])
+      for (let i = 0; i < hs.length; i++) {
+        const ns = hs[i].notes
+        expect(ns[ns.length - 1] - ns[0], `${title} span`).toBeLessThanOrEqual(22)
+        if (style === 'Jazz-Ballad Swing') expect(ns[ns.length - 1], `${title} ballad top`).toBeLessThanOrEqual(73)
+        if (i + 1 < hs.length) expect(hs[i].t + hs[i].dur, `${title} overlap`).toBeLessThanOrEqual(hs[i + 1].t + 0.06)
+      }
     }
   })
 })

@@ -201,7 +201,7 @@ export function swingVoice(
     if (lo < loMin || lo > 67) continue
     const notes = f.map((n) => root + octave * 12 + n)
     const top = notes[notes.length - 1]
-    if (top > hiMax || (lo < 53 && notes[1] - lo <= 3)) continue
+    if (top > hiMax || top - lo > 22 || (lo < 53 && notes[1] - lo <= 3)) continue
     let score = 1.8 * Math.abs(size - notes.length) + .30 * Math.abs(top - anchor) + .36 * Math.abs(top - lo - spread)
     if (prev?.length) {
       const topMove = Math.abs(top - prev[prev.length - 1])
@@ -435,14 +435,8 @@ function corpusShapes(c: Chord, next: Chord | null): CorpusRow[] {
     const bassOk = stablePcs.has(loPc) && (bass === null || loPc === bass)
     const minLo = gap0 >= 7 && bassOk ? 40 : gap0 >= 6 && bassOk ? 45 : gap0 >= 4 ? 48 : 53
     const pcs = new Set(shape.map((x) => x % 12))
-    const pcs3 = shape.filter((x) => {
-      const m = x % 12
-      return m === 3 || m === 4
-    })
-    const pcs7 = shape.filter((x) => {
-      const m = x % 12
-      return m === 10 || m === 11
-    })
+    const pcs3 = t.third !== null ? shape.filter((x) => x % 12 === t.third) : []
+    const pcs7 = t.seventh !== null ? shape.filter((x) => x % 12 === t.seventh) : []
     return {
       shape,
       prior: -Math.log(n / total),
@@ -523,19 +517,22 @@ export function corpusVoice(
   const topLim = closeSame ? 4 : 5
   const loLim = closeSame ? 5 : 6
 
-  // Cycle-of-4ths / tritone-sub guide-tone tracking from previous chord
+  // Cycle-of-4ths (7->3, 3->7) and tritone-sub (3->3, 7->7) guide-tone tracking from previous chord
   const prevChord = !vary && ctx?.prevChord && ctx.prevChord.root !== 'W' ? ctx.prevChord : null
   const rootMove = prevChord ? (root - pitchClass(prevChord.root) + 12) % 12 : -1
-  const wantGuide = hasPrev && (rootMove === 5 || rootMove === 11)
+  const isCycle4 = hasPrev && rootMove === 5
+  const isTriSub = hasPrev && rootMove === 11
+  const wantGuide = isCycle4 || isTriSub
   const prev7s: number[] = []
   const prev3s: number[] = []
   if (wantGuide && prevChord) {
     const pr = pitchClass(prevChord.root)
+    const pt = chordTones(prevChord.quality)
     for (let j = 0; j < prevLen; j++) {
       const n = prev![j]
       const rel = ((n - pr) % 12 + 12) % 12
-      if (rel === 10 || rel === 11) prev7s.push(n)
-      if (rel === 3 || rel === 4) prev3s.push(n)
+      if (pt.seventh !== null && rel === pt.seventh) prev7s.push(n)
+      if (pt.third !== null && rel === pt.third) prev3s.push(n)
     }
   }
 
@@ -578,9 +575,12 @@ export function corpusVoice(
       + Math.log(-Math.log(Math.max(1e-6, random()))) * T.noise
 
     // Exact per-row negative credit bound so losing shapes exit before octave & EMD work
-    const hasGt73 = wantGuide && prev7s.length > 0 && row.pcs3.length > 0
-    const hasGt37 = wantGuide && prev3s.length > 0 && row.pcs7.length > 0
-    const rowMaxCredit = (hasGt73 ? T.guideTone : 0) + (hasGt37 ? 0.4 * T.guideTone : 0) + (closeSame ? 1.35 * T.sameOverlap : 0)
+    // Cycle-of-4ths resolves prev7->cur3 (primary) and prev3->cur7; tritone sub resolves prev3->cur3 (primary) and prev7->cur7
+    const gtPriPrev = isTriSub ? prev3s : prev7s
+    const gtSecPrev = isTriSub ? prev7s : prev3s
+    const hasGtPri = wantGuide && gtPriPrev.length > 0 && row.pcs3.length > 0
+    const hasGtSec = wantGuide && gtSecPrev.length > 0 && row.pcs7.length > 0
+    const rowMaxCredit = (hasGtPri ? T.guideTone : 0) + (hasGtSec ? 0.4 * T.guideTone : 0) + (closeSame ? 1.35 * T.sameOverlap : 0)
     if (baseShapeCost - rowMaxCredit >= bestCost) continue
 
     // Fast pre-check over valid octaves: if even the cheapest outer-voice + home cost cannot beat bestCost, skip EMD completely
@@ -665,22 +665,22 @@ export function corpusVoice(
           ovBonus = -T.sameOverlap * (sameExact ? 0.25 : jacc + (dt >= 1 && dt <= 4 && exactMatches >= 1 ? 0.35 : 0))
         }
 
-        // Cycle-of-4ths / tritone-sub guide-tone resolution (7th -> 3rd & 3rd -> 7th)
-        if (hasGt73) {
-          let best73 = 99
-          for (let a = 0; a < prev7s.length; a++) for (let b = 0; b < row.pcs3.length; b++) {
-            const d = Math.abs(base + row.pcs3[b] - prev7s[a])
-            if (d < best73) best73 = d
+        // Cycle-of-4ths (7->3, 3->7) and tritone-sub (3->3, 7->7) guide-tone resolution
+        if (hasGtPri) {
+          let bestPri = 99
+          for (let a = 0; a < gtPriPrev.length; a++) for (let b = 0; b < row.pcs3.length; b++) {
+            const d = Math.abs(base + row.pcs3[b] - gtPriPrev[a])
+            if (d < bestPri) bestPri = d
           }
-          gtBonus += best73 <= 1 ? -T.guideTone : best73 === 2 ? -0.75 * T.guideTone : 0.45 * T.guideTone
+          gtBonus += bestPri <= 1 ? -T.guideTone : bestPri === 2 ? -0.75 * T.guideTone : 0.45 * T.guideTone
         }
-        if (hasGt37) {
-          let best37 = 99
-          for (let a = 0; a < prev3s.length; a++) for (let b = 0; b < row.pcs7.length; b++) {
-            const d = Math.abs(base + row.pcs7[b] - prev3s[a])
-            if (d < best37) best37 = d
+        if (hasGtSec) {
+          let bestSec = 99
+          for (let a = 0; a < gtSecPrev.length; a++) for (let b = 0; b < row.pcs7.length; b++) {
+            const d = Math.abs(base + row.pcs7[b] - gtSecPrev[a])
+            if (d < bestSec) bestSec = d
           }
-          if (best37 <= 2) gtBonus -= 0.4 * T.guideTone
+          if (bestSec <= 2) gtBonus -= 0.4 * T.guideTone
         }
       }
 

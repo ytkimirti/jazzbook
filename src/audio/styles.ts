@@ -508,10 +508,18 @@ function rootFifthBass(m: MeasureInput, out: NoteEvent[], pattern: [number, 'r' 
 const COMP_SIZE = [13, 23, 38, 21, 5]
 const COMP_SPREAD = [8, 11, 12, 14, 16, 19, 22]
 let compTie = false
+let compTieUntil = 0
 let compLast = -4
 let compClock = 0
 let compRhythm: number[][] = []
 let compRhythmIndex = -1
+let compPrevChord: Chord | null = null
+let compVel = 0
+let compPocket = 0
+let compPhraseBase = 60
+let compPhraseDir = 2
+let prevWasPickup = false
+let sameHoldStreak = 0
 const RHYTHMS = COMP_RHYTHMS.map((r) => r.split(' ').map((h) => [parseInt(h[0], 16), Number(h.slice(1))]))
 
 type CorpusFigure = { changes: Set<number>; hits: number[][]; n: number }
@@ -539,6 +547,7 @@ export const RHYTHM_TUNING = { mismatch: 2.8, spread: 1.3, tilt: 0.11, auto: 0.1
 const figureWeights = new Map<string, number[]>()
 let prevFigHits = -1
 let prevBankId = ''
+let prevChgSig = ''
 let compFromCorpus = false
 
 /** the next two-bar figure: one a real pianist played over chords that changed where these do, about as busy as the moment wants */
@@ -551,8 +560,16 @@ function chooseRhythm(energy: number, head: boolean, tempo: number, density: num
     compFromCorpus = true
     if (bank.id !== prevBankId) {
       prevFigHits = -1
+      prevChgSig = ''
       prevBankId = bank.id
     }
+    // Bossa nova locks into a recurring 2-bar rhythmic clave pocket when consecutive 2-bar windows share harmonic rhythm
+    const chgSig = changes.join('.')
+    if (mode === 'bossa' && density === 0 && compRhythm.length && chgSig === prevChgSig && rand() < .32) {
+      prevFigHits = compRhythm.length
+      return
+    }
+    prevChgSig = chgSig
     if (figureWeights.size > 256) figureWeights.clear()
     const fastTempoPenalty = bank === BANK_FAST ? Math.max(0, tempo - 255) / 60 : Math.max(0, tempo - 175) / 55
     if (density === 0) {
@@ -621,12 +638,21 @@ const CORPUS_DUR_HI = [.28, .58, 1.05, 1.58, 2.15, 2.68, 3.25, 4.05]
 
 function resetSwingPhrase() {
   compTie = false
+  compTieUntil = 0
   compLast = -4
   compClock = 0
   compRhythmIndex = -1
   prevFigHits = -1
   prevBankId = ''
+  prevChgSig = ''
   compFromCorpus = false
+  compPrevChord = null
+  compVel = 0
+  compPocket = 0
+  compPhraseBase = 60
+  compPhraseDir = 2
+  prevWasPickup = false
+  sameHoldStreak = 0
   compTop = 67
   compCenter = 59
   compHarmony = ''
@@ -674,7 +700,7 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
         const pos = slot / 2 - compClock
         if (pos < 0 || pos >= span) continue
         const t = slot % 2 ? eighthAt(at + Math.floor(pos)) : at + pos
-        if (!spaceAt(t) || !harmonyAt(t) || (compTie && t < .45)) continue
+        if (!spaceAt(t) || !harmonyAt(t) || (compTie && t < Math.max(.45, compTieUntil - .08))) continue
         if (m.blockEnd && t > B - .51) continue
         hits.push(t)
         rings.set(t, eighths)
@@ -712,12 +738,18 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
 
   hits.sort((a, b) => a - b)
   compEmpty = hits.length ? 0 : compEmpty + 1
-  const startsPhrase = m.first || m.barInPhrase % 4 === 0
-  if (startsPhrase) {
-    compTop = 62 + Math.floor(rand() * 12) + (m.role === 'head' ? 3 : 0)
-    compCenter = 55 + Math.floor(rand() * 9) + (m.role === 'head' ? 1 : 0)
+  // Smooth 8-bar phrase arch: gentle contour in the warm comping zone instead of abrupt 4-bar register jumps
+  const barIn8 = m.barInPhrase % 8
+  if (m.first || barIn8 === 0) {
+    compPhraseBase = (mode === 'ballad' ? 56.5 : 58.5) + (rand() + rand() - 1) * 3.0 + (m.role === 'head' ? 1 : 0)
+    compPhraseDir = (rand() < .7 ? 1 : -1) * (1.5 + rand() * 2.5)
   }
+  const arch = Math.sin((barIn8 / 7) * Math.PI)
+  const targetCenter = compPhraseBase + arch * compPhraseDir
+  compCenter = compCenter * .55 + targetCenter * .45
+  compTop = Math.min(mode === 'ballad' ? 71 : 74, compCenter + 8)
   compTie = false
+  compTieUntil = 0
   compAnticipation = ''
   for (const [i, t] of hits.entries()) {
     const harmony = harmonyIndex(t)
@@ -726,10 +758,21 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     if (!c) continue
     const nextChord = push ? (m.afterNext ?? null) : (harmony + 1 < m.chords.length ? m.chords[harmony + 1].chord : m.next)
     const k = keyOf(c)
-    const time = Math.max(0, t + (rand() - .45) * .041)
+    // Correlated laid-back swing pocket (tighter at up-tempo and straight bossa)
+    const pocketScale = straight ? .45 : tempo >= 200 ? .55 : 1.0
+    compPocket = Math.max(-.014, Math.min(.024, compPocket * .58 + (rand() - .42) * .018))
+    const time = Math.max(0, t + (compPocket + (rand() - .5) * .012) * pocketScale)
     const up = t % 1 > .2
-    const boundary = m.chords[harmony + 1]?.beat
-      ?? (push || !m.blockEnd && m.next && keyOf(m.next) === k ? B + Math.min(.9, B / 4) : B)
+    // True held-anticipation boundary: use m.ahead so a pushed "and of 4" rings into beats 1-2 of the next bar without swallowing it
+    let boundary = m.chords[harmony + 1]?.beat
+    if (boundary === undefined) {
+      if (!m.blockEnd && (push || (m.next && keyOf(m.next) === k))) {
+        const nextBarChg = m.ahead?.find((x) => x > B + .01) ?? (B + B)
+        boundary = Math.min(nextBarChg, B + Math.min(2.1, B * .52))
+      } else {
+        boundary = B
+      }
+    }
     const end = Math.min(boundary, hits[i + 1] ?? Infinity)
     const written = rings.get(t)
     let length: number
@@ -740,27 +783,59 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
       length = .1 + rand() ** 1.5 * (tempo >= 150 ? .2 : .26)
     } else if (written) {
       length = written / 2 * (.7 + rand() * .3)
+    } else if (mode === 'ballad') {
+      length = .85 + rand() * 1.45
+    } else if (push || !up) {
+      length = rand() < .62 ? .55 + rand() * 1.25 : .18 + rand() * .26
     } else {
-      length = rand() < (push ? .45 : .18) ? .55 + rand() * 1.05 : .11 + rand() * .20
+      length = rand() < .35 ? .50 + rand() * .95 : .16 + rand() * .24
     }
-    const d = Math.max(.09, Math.min(end - time - .042, length))
-    const emphasis = (m.first && t < .1) || push || rand() < .24
+    const avail = Math.max(.09, end - time - (mode === 'ballad' ? .025 : .042))
+    // Warm ballad phrasing: prevent isolated <0.45b staccato blips while keeping natural breathing and pickups
+    if (mode === 'ballad') {
+      if (avail >= .75 && length < .48) length = Math.min(avail * .78, .48 + rand() * .34)
+      else if (avail < .75 && length < .30) length = Math.min(avail, .30 + rand() * .10)
+    }
+    const d = Math.max(.09, Math.min(avail, length))
     const size = 2 + weightedIndex(COMP_SIZE) + Number(m.rich)
     const spread = pick(COMP_SPREAD) + (m.rich ? 3 : 0)
-    const top = compTop + Math.floor(rand() * 11) - 5
-    const center = compCenter + Math.floor(rand() * 7) - 3
+    const top = compTop + (rand() - .5) * 4
+    const center = compCenter + (rand() - .5) * 3
     const same = prevVoiced === k
-    const holdShape = same && prevVoicing && rand() < (t - compLast < .9 ? .48 : .19) * (RHYTHM_TUNING.corpus ? CORPUS_TUNING.hold : 1)
-    const notes = holdShape ? prevVoicing! : (RHYTHM_TUNING.corpus ? corpusVoice(c, prevVoicing, center, same, rand, m.rich, nextChord, m.chordsRange) : null) ?? swingVoice(c, prevVoicing, size, top, spread, same, rand, m.chordsRange)
+    const gapSinceLast = t - compLast
+    // Gesture-aware same-chord voicing holds: close rhythmic stabs hold once, then breathe/move melodically (never stuck 4x in a row)
+    const maxStreak = mode === 'bossa' ? 2 : 1
+    const holdProb = !same || !prevVoicing || sameHoldStreak >= maxStreak ? 0
+      : mode === 'bossa' ? (gapSinceLast <= 1.6 ? .48 : .18)
+        : mode === 'waltz' ? (gapSinceLast <= 1.6 ? .28 : .10)
+          : mode === 'ballad' ? (gapSinceLast <= 1.6 ? .16 : .05)
+            : (gapSinceLast <= 1.1 ? .32 : gapSinceLast <= 2.2 ? .14 : .04)
+    const holdShape = same && prevVoicing && rand() < holdProb * (RHYTHM_TUNING.corpus ? CORPUS_TUNING.hold : 1)
+    sameHoldStreak = holdShape ? sameHoldStreak + 1 : 0
+    const voiceCtx = { prevChord: compPrevChord, sameGap: gapSinceLast, maxTop: mode === 'ballad' ? 73 : 77 }
+    const notes = holdShape ? prevVoicing! : (RHYTHM_TUNING.corpus ? corpusVoice(c, prevVoicing, center, same, rand, m.rich, nextChord, m.chordsRange, voiceCtx) : null) ?? swingVoice(c, prevVoicing, size, top, spread, same, rand, m.chordsRange)
     prevVoicing = notes
     prevVoiced = k
+    compPrevChord = c
     compLast = t
-    compTie = push && d + time > B + .06
+    if (push && d + time > B + .06) {
+      compTie = true
+      compTieUntil = Math.max(compTieUntil, d + time - B)
+    }
     if (push) compAnticipation = k
+    // Smooth AR(1) expressive velocity phrasing + short-pickup -> warm-arrival gesture contrast
+    const nextHitGap = (hits[i + 1] ?? boundary) - t
+    const isShortPickup = d < .40 && nextHitGap <= 1.05 && !push
+    const arrivalBoost = prevWasPickup ? .038 : 0
+    prevWasPickup = isShortPickup
+    const accentBoost = ((m.first && t < .1) || push ? .034 : 0) + arrivalBoost - (isShortPickup ? .026 : 0)
+    compVel = Math.max(-.08, Math.min(.09, compVel * .70 + (rand() + rand() - 1) * .042))
     const slotIdx = (Math.floor(t) * 2 + (up ? 1 : 0)) & 7
-    const slotVel = compFromCorpus && mode === 'swing' ? CORPUS_SLOT_VEL[slotIdx] : (up ? .017 : 0)
-    const velBase = mode === 'ballad' ? .36 : mode === 'bossa' ? .42 : .405
-    const v = hum(velBase + (emphasis ? .092 : 0) + slotVel - (notes.length > 4 ? .019 : 0))
+    const slotVel = compFromCorpus && mode === 'swing' ? CORPUS_SLOT_VEL[slotIdx] * .85 : (up ? .012 : 0)
+    const velBase = mode === 'ballad' ? .37 : mode === 'bossa' ? .42 : .42
+    const phraseArchVel = arch * .026
+    const micro = (rand() - .5) * .032
+    const v = Math.max(.08, Math.min(.95, velBase + compVel + phraseArchVel + accentBoost + slotVel + micro - (notes.length > 4 ? .016 : 0)))
     out.push({ t: time, d, notes, v, track: 'chords' })
   }
   const last = m.chords.at(-1)?.chord

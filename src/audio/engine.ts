@@ -254,12 +254,20 @@ export function buildPerformance(song: Song, s: PlaySettings, startAt = 0, first
     for (const n of notes) {
       const instrument = inst(n.track)
       if (!instrument) continue
-      // a chord is rolled a hair from the bottom up (a guitar strums), and its top voice sings a little louder
-      const roll = n.track === 'chords' ? ROLL[instrument] ?? 0 : 0
-      const top = n.notes.length > 2 ? Math.max(...n.notes) : -1
-      for (const [i, midi] of [...n.notes].sort((x, y) => x - y).entries()) {
-        // top voice sings slightly louder; wide open left-hand bass notes below C3 sit softer against the upright bass
-        const vel = midi === top ? Math.min(1, n.v + 0.07) : n.track === 'chords' && midi < 48 ? n.v * 0.84 : n.v
+      // a chord is rolled gently from the bottom up (warmer spread on held ballad piano chords, guitar strums), and its top voice sings
+      const baseRoll = n.track === 'chords' ? ROLL[instrument] ?? 0 : 0
+      const roll = n.track === 'chords' && instrument === 'piano' && spb >= 0.63 && n.d >= 0.75 ? 0.009 : baseRoll
+      const sorted = [...n.notes].sort((x, y) => x - y)
+      const top = sorted.length > 2 ? sorted[sorted.length - 1] : -1
+      for (const [i, midi] of sorted.entries()) {
+        // top voice sings slightly louder; inner voices sit warm; wide open left-hand bass notes below C3 stay softer against the upright bass
+        const vel = midi === top
+          ? Math.min(1, n.v + 0.075)
+          : n.track === 'chords' && midi < 48
+            ? n.v * 0.82
+            : n.track === 'chords' && sorted.length >= 4 && i > 0
+              ? n.v * 0.95
+              : n.v
         events.push({ time: at + n.t * spb + i * roll, kind: 'note', track: n.track, inst: instrument, midi, dur: Math.max(0.05, n.d * spb - i * roll), vel })
       }
     }
@@ -777,8 +785,9 @@ function playSample(ctx: BaseAudioContext, out: AudioNode, inst: string, midi: n
       g.gain.exponentialRampToValueAtTime(level, until)
     }
   }
+  const release = inst === 'piano' && dur >= 0.85 ? d.release * 1.35 : d.release
   g.gain.setValueAtTime(level, end)
-  g.gain.exponentialRampToValueAtTime(0.0001, end + d.release)
+  g.gain.exponentialRampToValueAtTime(0.0001, end + release)
   if (BRIGHTNESS[inst]) {
     // softer notes sound darker, as on a real piano
     const f = ctx.createBiquadFilter()
@@ -788,7 +797,7 @@ function playSample(ctx: BaseAudioContext, out: AudioNode, inst: string, midi: n
     src.connect(f).connect(g).connect(out)
   } else src.connect(g).connect(out)
   src.start(t)
-  src.stop(end + d.release + 0.05)
+  src.stop(end + release + 0.05)
 }
 
 const BRIGHTNESS: Record<string, number> = { piano: 14000, epiano: 9000, vibes: 12000, guitar: 9000 }

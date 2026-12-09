@@ -332,13 +332,6 @@ const topMoveNewCost = toLogCost(CORPUS_TOP_MOVE_NEW)
 const topMoveSameCost = toLogCost(CORPUS_TOP_MOVE_SAME)
 const lowMoveNewCost = toLogCost(CORPUS_LOW_MOVE_NEW)
 const lowMoveSameCost = toLogCost(CORPUS_LOW_MOVE_SAME)
-// expected cost of topMove so 2-note shells (which skip top-voice motion) stay neutral relative to 3+ note voicings
-const meanCost = (counts: number[], costs: number[]) => {
-  const tot = counts.reduce((a, b) => a + b, 0) || 1
-  return counts.reduce((s, n, i) => s + (n / tot) * costs[i], 0)
-}
-const topMoveNewMean = meanCost(CORPUS_TOP_MOVE_NEW, topMoveNewCost)
-const topMoveSameMean = meanCost(CORPUS_TOP_MOVE_SAME, topMoveSameCost)
 // Pointwise mutual information -log(P(curSize | prevSize) / P(curSize)): preserves marginal size distribution while keeping texture continuity
 const sizeMarginal = CORPUS_SIZE_TRANS[0].map((_, j) => CORPUS_SIZE_TRANS.reduce((s, r) => s + r[j], 0) + 6)
 const sizeGrand = sizeMarginal.reduce((a, b) => a + b, 0)
@@ -347,7 +340,10 @@ const sizePmiCost = CORPUS_SIZE_TRANS.map((row) => {
   return row.map((n, j) => -Math.log(((n + 1) / rowSum) / (sizeMarginal[j] / sizeGrand)))
 })
 
-type CorpusRow = { shape: number[]; prior: number; lo0: number; hi0: number; homeLo: number; open: boolean; minLo: number; sizeIdx: number }
+type CorpusRow = {
+  shape: number[]; prior: number; lo0: number; hi0: number; mean0: number; homeLo: number; open: boolean; minLo: number; sizeIdx: number
+  pcs3: number[]; pcs7: number[]; hasNat9: boolean; hasAlt9: boolean; hasNat13: boolean; hasAlt13: boolean
+}
 
 const parsedCorpus = new Map<string, { shape: number[]; n: number; homeLo: number }[]>()
 function corpusClass(cls: string) {
@@ -402,8 +398,10 @@ function corpusShapes(c: Chord, next: Chord | null): CorpusRow[] {
   if (t.seventh !== null) stablePcs.add(t.seventh)
   const filterRows = (src: string) => corpusClass(src).filter(({ shape }) => {
     const pcs = new Set(shape.map((x) => x % 12))
-    // at least two different notes, strictly ascending, no harsh clashes
+    // at least two different notes, strictly ascending, realistic span <= 22, no hollow 2-PC stacks on 3+ notes, no harsh clashes or top-voice m2 rubs
     if (pcs.size < 2 || harsh(shape) || shape.some((x, i) => i > 0 && x <= shape[i - 1])) return false
+    if (shape[shape.length - 1] - shape[0] > 22) return false
+    if (shape.length >= 3 && (pcs.size < 3 || shape[shape.length - 1] - shape[shape.length - 2] === 1)) return false
     if (iiv && !pcs.has(10)) return false
     // preserve unmistakable chord identity on plain symbols while allowing authentic 2-note shells:
     // - plain dominant: 3+ notes require the tritone (3+b7); 2-note shells must be 3+b7 or root+guide (no bare D-F/B-D#)
@@ -436,158 +434,269 @@ function corpusShapes(c: Chord, next: Chord | null): CorpusRow[] {
     // wide open shells down to E2 only when the bottom note is a chord tone (and matches the slash bass when written)
     const bassOk = stablePcs.has(loPc) && (bass === null || loPc === bass)
     const minLo = gap0 >= 7 && bassOk ? 40 : gap0 >= 6 && bassOk ? 45 : gap0 >= 4 ? 48 : 53
+    const pcs = new Set(shape.map((x) => x % 12))
+    const pcs3 = shape.filter((x) => {
+      const m = x % 12
+      return m === 3 || m === 4
+    })
+    const pcs7 = shape.filter((x) => {
+      const m = x % 12
+      return m === 10 || m === 11
+    })
     return {
       shape,
       prior: -Math.log(n / total),
       lo0: shape[0],
       hi0: shape[shape.length - 1],
+      mean0: shape.reduce((a, b) => a + b, 0) / shape.length,
       homeLo,
       open: gap0 >= 6,
       minLo,
       sizeIdx: Math.min(5, Math.max(0, shape.length - 2)),
+      pcs3,
+      pcs7,
+      hasNat9: pcs.has(2),
+      hasAlt9: pcs.has(1) || pcs.has(3),
+      hasNat13: pcs.has(9),
+      hasAlt13: pcs.has(8),
     }
   })
   corpusCache.set(key, out)
   return out
 }
 
-// weights fitted against the recordings; the offline corpus scripts adjust them to compare settings
+// weights fitted against the multi-pillar v4 benchmark; the offline corpus scripts adjust them to compare settings
 export const CORPUS_TUNING = {
-  prior: 1.0, home: 0.95, low: 0.28, anchor: 0.02, octNoise: 0.58,
-  octTopMove: 0.45, octLowMove: 0.25, lead: 0.16,
-  shapeTopMove: 0.65, shapeLowMove: 0.25, shapeLead: 0.0, shapeHome: 0.50,
-  sizePmi: 0.85, same: 1.8, noise: 1.0, minLow: 40, hold: 0.0, rich: 2,
+  prior: 1.0, home: 0.62, low: 0.25, anchor: 0.03, octNoise: 0.50,
+  octTopMove: 0.48, octLowMove: 0.28, lead: 0.14,
+  shapeTopMove: 0.52, shapeLowMove: 0.25, shapeLead: 0.12, shapeHome: 0.45, shapeAnchor: 0.03,
+  guideTone: 0.80, sameOverlap: 0.45, cliff: 0.25, sizeJump: 0.25, colorLock: 6.0,
+  sizePmi: 0.85, same: 1.35, noise: 0.92, minLow: 40, hold: 0.40, rich: 2,
 }
 
+export interface CorpusVoiceCtx {
+  prevChord?: Chord | null
+  sameGap?: number
+  maxTop?: number
+}
+
+// Module-level scratch buffer for symmetric EMD (prev -> cur) to avoid per-call allocations
+const prevMinD = [0, 0, 0, 0, 0, 0, 0, 0]
+
 /**
- * Two-level hierarchical voicing picker:
- * 1) For each candidate shape, sample its octave placement around its own home keyboard register + voice-leading.
- * 2) Choose the shape from its empirical frequency, PMI texture continuity, and top-voice / inner-voice motion
- *    (2-note left-hand shells stay neutral on top-voice motion so dropping the right hand out isn't penalized).
+ * Two-level hierarchical voicing picker with sequence-level voice leading:
+ * 1) For each candidate shape, pick its octave placement using symmetric voice-leading EMD,
+ *    cycle-of-4ths guide-tone resolution (7th -> 3rd), register contour, and home keyboard zone.
+ * 2) Choose the shape from its empirical frequency, texture continuity (PMI + anti-whiplash),
+ *    symmetric voice leading, guide-tone resolution, same-chord overlap/color-lock, and cliff prevention.
  */
 export function corpusVoice(
-  c: Chord, prev: number[] | null, anchor: number, vary: boolean, random: () => number, rich = false, next: Chord | null = null, range?: [number, number],
+  c: Chord, prev: number[] | null, anchor: number, vary: boolean, random: () => number,
+  rich = false, next: Chord | null = null, range?: [number, number], ctx?: CorpusVoiceCtx,
 ): number[] | null {
   const shapes = corpusShapes(c, next)
   if (shapes.length < 3) return null
   const T = CORPUS_TUNING
   const instLo = range ? Math.max(T.minLow, range[0]) : T.minLow
-  const instHi = range ? range[1] : 85
+  const maxTop = ctx?.maxTop ?? 76
+  const instHi = Math.min(range ? range[1] : 85, maxTop)
   const root = pitchClass(c.root)
+  const cls = compClass(chordTones(c.quality))
   let bestShape: number[] | null = null
   let bestBase = 0
   let bestCost = Infinity
   const hasPrev = !!(prev && prev.length)
+  const prevLen = hasPrev ? prev.length : 0
   const prevLo = hasPrev ? prev[0] : 0
-  const prevTop = hasPrev ? prev[prev.length - 1] : 0
-  const prevHasTop = hasPrev && prev.length >= 3
-  const prevSizeIdx = hasPrev ? Math.min(5, Math.max(0, prev.length - 2)) : 0
+  const prevTop = hasPrev ? prev[prevLen - 1] : 0
+  let prevCen = anchor
+  if (hasPrev) {
+    let s = 0
+    for (let j = 0; j < prevLen; j++) s += prev[j]
+    prevCen = s / prevLen
+  }
+  const prevSizeIdx = hasPrev ? Math.min(5, Math.max(0, prevLen - 2)) : 0
   const tMoveCost = vary ? topMoveSameCost : topMoveNewCost
-  const tMoveMean = vary ? topMoveSameMean : topMoveNewMean
   const lMoveCost = vary ? lowMoveSameCost : lowMoveNewCost
   const pmiRow = hasPrev ? sizePmiCost[prevSizeIdx] : null
+  const closeSame = vary && (ctx?.sameGap ?? 2.0) <= 2.5
+  const topLim = closeSame ? 4 : 5
+  const loLim = closeSame ? 5 : 6
+
+  // Cycle-of-4ths / tritone-sub guide-tone tracking from previous chord
+  const prevChord = !vary && ctx?.prevChord && ctx.prevChord.root !== 'W' ? ctx.prevChord : null
+  const rootMove = prevChord ? (root - pitchClass(prevChord.root) + 12) % 12 : -1
+  const wantGuide = hasPrev && (rootMove === 5 || rootMove === 11)
+  const prev7s: number[] = []
+  const prev3s: number[] = []
+  if (wantGuide && prevChord) {
+    const pr = pitchClass(prevChord.root)
+    for (let j = 0; j < prevLen; j++) {
+      const n = prev![j]
+      const rel = ((n - pr) % 12 + 12) % 12
+      if (rel === 10 || rel === 11) prev7s.push(n)
+      if (rel === 3 || rel === 4) prev3s.push(n)
+    }
+  }
+
+  // Intra-chord dominant color lock: keep natural vs altered 9/13 consistent within the same chord span
+  let prevHasNat9 = false, prevHasAlt9 = false, prevHasNat13 = false, prevHasAlt13 = false
+  const checkColorLock = vary && hasPrev && (cls === 'dom' || cls === 'alt')
+  if (checkColorLock) {
+    for (let j = 0; j < prevLen; j++) {
+      const rel = ((prev![j] - root) % 12 + 12) % 12
+      if (rel === 2) prevHasNat9 = true
+      if (rel === 1 || rel === 3) prevHasAlt9 = true
+      if (rel === 9) prevHasNat13 = true
+      if (rel === 8) prevHasAlt13 = true
+    }
+  }
+
   for (let si = 0; si < shapes.length; si++) {
     const row = shapes[si]
     const shape = row.shape
-    if (rich && shape.length < 4) continue
+    const slen = shape.length
+    if (rich && slen < 4) continue
     const loFloor = Math.max(instLo, row.minLo)
     const kMin = Math.ceil((loFloor - root - row.lo0) / 12)
-    const kMax = Math.min(Math.floor((79 - root - row.lo0) / 12), Math.floor((instHi - root - row.hi0) / 12))
+    const kMax = Math.min(Math.floor((74 - root - row.lo0) / 12), Math.floor((instHi - root - row.hi0) / 12))
     if (kMin > kMax) continue
-    // exact early-exit pruning: all Level-1 terms added to Level-2 are non-negative, so skip Level 1 if static cost already loses
+
+    let colorPen = 0
+    if (checkColorLock) {
+      if ((prevHasNat13 && !prevHasAlt13 && row.hasAlt13 && !row.hasNat13)
+        || (prevHasAlt13 && !prevHasNat13 && row.hasNat13 && !row.hasAlt13)) colorPen += T.colorLock
+      if ((prevHasNat9 && !prevHasAlt9 && row.hasAlt9 && !row.hasNat9)
+        || (prevHasAlt9 && !prevHasNat9 && row.hasNat9 && !row.hasAlt9)) colorPen += T.colorLock
+    }
+    const sizeJumpPen = hasPrev ? T.sizeJump * Math.max(0, Math.abs(slen - prevLen) - 1) : 0
     const baseShapeCost = T.prior * row.prior
       + (pmiRow ? T.sizePmi * pmiRow[row.sizeIdx] : 0)
-      + (rich && shape.length < 5 ? T.rich : 0)
+      + sizeJumpPen
+      + colorPen
+      + (rich && slen < 5 ? T.rich : 0)
       + Math.log(-Math.log(Math.max(1e-6, random()))) * T.noise
-    if (baseShapeCost >= bestCost) continue
-    const lCost = row.open ? lowOpenCost : lowCloseCost
-    const useTop = prevHasTop && shape.length >= 3
-    // Level 1: place this shape in an octave around its own home register
-    let chosenBase = 0
-    let chosenTm = tMoveMean
-    let chosenLm = 0
-    let chosenLead = 0
-    let chosenHome = 0
-    let chosenSame = false
-    if (kMin === kMax) {
-      // single valid octave: skip octave comparison and inner-voice lead calculation when unused in Level 2
-      chosenBase = root + kMin * 12
-      const lo = chosenBase + row.lo0
-      const top = chosenBase + row.hi0
-      chosenHome = ((lo - row.homeLo) ** 2) / 12
+
+    // Exact per-row negative credit bound so losing shapes exit before octave & EMD work
+    const hasGt73 = wantGuide && prev7s.length > 0 && row.pcs3.length > 0
+    const hasGt37 = wantGuide && prev3s.length > 0 && row.pcs7.length > 0
+    const rowMaxCredit = (hasGt73 ? T.guideTone : 0) + (hasGt37 ? 0.4 * T.guideTone : 0) + (closeSame ? 1.35 * T.sameOverlap : 0)
+    if (baseShapeCost - rowMaxCredit >= bestCost) continue
+
+    // Fast pre-check over valid octaves: if even the cheapest outer-voice + home cost cannot beat bestCost, skip EMD completely
+    let canWin = false
+    for (let k = kMin; k <= kMax; k++) {
+      const base = root + k * 12
+      const lo = base + row.lo0
+      const top = base + row.hi0
+      const cen = base + row.mean0
+      let minExtra = T.shapeHome * (((lo - row.homeLo) ** 2) / 16) + T.shapeAnchor * Math.abs(cen - anchor)
       if (hasPrev) {
-        if (useTop) chosenTm = tMoveCost[Math.min(15, Math.abs(top - prevTop))]
-        chosenLm = lMoveCost[Math.min(15, Math.abs(lo - prevLo))]
-        if (T.shapeLead > 0 || vary) {
-          let lead = 0
-          chosenSame = vary && shape.length === prev!.length
-          for (let i = 0; i < shape.length; i++) {
-            const n = chosenBase + shape[i]
-            if (T.shapeLead > 0) {
-              let move = 99
-              for (let j = 0; j < prev!.length; j++) {
-                const d = n > prev![j] ? n - prev![j] : prev![j] - n
-                if (d < move) move = d
-              }
-              lead += move
-            }
-            if (chosenSame && n !== prev![i]) chosenSame = false
-          }
-          chosenLead = lead / shape.length
-        }
+        const dt = top > prevTop ? top - prevTop : prevTop - top
+        const dl = lo > prevLo ? lo - prevLo : prevLo - lo
+        const dc = cen > prevCen ? cen - prevCen : prevCen - cen
+        minExtra += T.shapeTopMove * tMoveCost[dt < 15 ? dt : 15] + T.shapeLowMove * lMoveCost[dl < 15 ? dl : 15]
+        if (dt > topLim) minExtra += T.cliff * (dt - topLim)
+        if (dl > loLim) minExtra += 0.7 * T.cliff * (dl - loLim)
+        if (dc > 4.5) minExtra += 0.8 * T.cliff * (dc - 4.5)
       }
-    } else {
-      let bestOct = Infinity
-      for (let k = kMin; k <= kMax; k++) {
-        const base = root + k * 12
-        const lo = base + row.lo0
-        const top = base + row.hi0
-        const mid = (lo + top) >> 1
-        const lc = lCost[Math.min(lCost.length - 1, Math.max(0, lo - 40))]
-        const hc = ((lo - row.homeLo) ** 2) / 12
-        let tm = tMoveMean
-        let lm = 0
-        let meanLead = 0
-        let same = false
-        if (hasPrev) {
-          if (useTop) tm = tMoveCost[Math.min(15, Math.abs(top - prevTop))]
-          lm = lMoveCost[Math.min(15, Math.abs(lo - prevLo))]
-          if (T.lead > 0 || T.shapeLead > 0 || vary) {
-            let lead = 0
-            same = vary && shape.length === prev!.length
-            for (let i = 0; i < shape.length; i++) {
-              const n = base + shape[i]
-              if (T.lead > 0 || T.shapeLead > 0) {
-                let move = 99
-                for (let j = 0; j < prev!.length; j++) {
-                  const d = n > prev![j] ? n - prev![j] : prev![j] - n
-                  if (d < move) move = d
-                }
-                lead += move
-              }
-              if (same && n !== prev![i]) same = false
-            }
-            meanLead = lead / shape.length
-          }
-        }
-        const octScore = T.home * hc + T.low * lc + T.anchor * Math.abs(mid - anchor)
-          + T.octTopMove * tm + T.octLowMove * lm + T.lead * meanLead
-          + Math.log(-Math.log(Math.max(1e-6, random()))) * T.octNoise
-        if (octScore < bestOct) {
-          bestOct = octScore
-          chosenBase = base
-          chosenTm = tm
-          chosenLm = lm
-          chosenLead = meanLead
-          chosenHome = hc
-          chosenSame = same
-        }
+      if (baseShapeCost + minExtra - rowMaxCredit < bestCost) {
+        canWin = true
+        break
       }
     }
-    // Level 2: pick the shape from its own empirical prior + PMI texture continuity + voice-leading
-    const shapeCost = baseShapeCost
-      + T.shapeTopMove * chosenTm + T.shapeLowMove * chosenLm + T.shapeLead * chosenLead + T.shapeHome * chosenHome
-      + (chosenSame ? T.same : 0)
+    if (!canWin) continue
+
+    const lCost = row.open ? lowOpenCost : lowCloseCost
+    let chosenBase = 0
+    let chosenExtra = 0
+    let bestOct = Infinity
+
+    for (let k = kMin; k <= kMax; k++) {
+      const base = root + k * 12
+      const lo = base + row.lo0
+      const top = base + row.hi0
+      const cen = base + row.mean0
+      const lc = lCost[Math.min(lCost.length - 1, Math.max(0, lo - 40))]
+      const hc = ((lo - row.homeLo) ** 2) / 16
+      const anc = Math.abs(cen - anchor)
+      let tm = 0
+      let lm = 0
+      let symEmd = 0
+      let cliffPen = 0
+      let gtBonus = 0
+      let ovBonus = 0
+      let sameExact = false
+
+      if (hasPrev) {
+        const dt = top > prevTop ? top - prevTop : prevTop - top
+        const dl = lo > prevLo ? lo - prevLo : prevLo - lo
+        const dc = cen > prevCen ? cen - prevCen : prevCen - cen
+        tm = tMoveCost[dt < 15 ? dt : 15]
+        lm = lMoveCost[dl < 15 ? dl : 15]
+        if (dt > topLim) cliffPen += T.cliff * (dt - topLim)
+        if (dl > loLim) cliffPen += 0.7 * T.cliff * (dl - loLim)
+        if (dc > 4.5) cliffPen += 0.8 * T.cliff * (dc - 4.5)
+
+        // Symmetric voice-leading EMD + exact note overlap
+        for (let j = 0; j < prevLen; j++) prevMinD[j] = 99
+        let curToPrev = 0
+        let exactMatches = 0
+        sameExact = vary && slen === prevLen
+        for (let i = 0; i < slen; i++) {
+          const n = base + shape[i]
+          let bestD = 99
+          for (let j = 0; j < prevLen; j++) {
+            const p = prev![j]
+            const d = n > p ? n - p : p - n
+            if (d < bestD) bestD = d
+            if (d < prevMinD[j]) prevMinD[j] = d
+          }
+          curToPrev += bestD
+          if (bestD === 0) exactMatches++
+          if (sameExact && n !== prev![i]) sameExact = false
+        }
+        let prevToCur = 0
+        for (let j = 0; j < prevLen; j++) prevToCur += prevMinD[j]
+        symEmd = 0.5 * (curToPrev / slen + prevToCur / prevLen)
+        if (closeSame) {
+          const union = slen + prevLen - exactMatches
+          const jacc = exactMatches / Math.max(1, union)
+          ovBonus = -T.sameOverlap * (sameExact ? 0.25 : jacc + (dt >= 1 && dt <= 4 && exactMatches >= 1 ? 0.35 : 0))
+        }
+
+        // Cycle-of-4ths / tritone-sub guide-tone resolution (7th -> 3rd & 3rd -> 7th)
+        if (hasGt73) {
+          let best73 = 99
+          for (let a = 0; a < prev7s.length; a++) for (let b = 0; b < row.pcs3.length; b++) {
+            const d = Math.abs(base + row.pcs3[b] - prev7s[a])
+            if (d < best73) best73 = d
+          }
+          gtBonus += best73 <= 1 ? -T.guideTone : best73 === 2 ? -0.75 * T.guideTone : 0.45 * T.guideTone
+        }
+        if (hasGt37) {
+          let best37 = 99
+          for (let a = 0; a < prev3s.length; a++) for (let b = 0; b < row.pcs7.length; b++) {
+            const d = Math.abs(base + row.pcs7[b] - prev3s[a])
+            if (d < best37) best37 = d
+          }
+          if (best37 <= 2) gtBonus -= 0.4 * T.guideTone
+        }
+      }
+
+      const octScore = T.home * hc + T.low * lc + T.anchor * anc
+        + T.octTopMove * tm + T.octLowMove * lm + T.lead * symEmd + cliffPen + gtBonus + ovBonus
+        + (kMin < kMax ? Math.log(-Math.log(Math.max(1e-6, random()))) * T.octNoise : 0)
+      if (octScore < bestOct) {
+        bestOct = octScore
+        chosenBase = base
+        chosenExtra = T.shapeTopMove * tm + T.shapeLowMove * lm + T.shapeLead * symEmd
+          + T.shapeHome * hc + T.shapeAnchor * anc + cliffPen + gtBonus + ovBonus
+          + (sameExact ? T.same : 0)
+      }
+    }
+
+    const shapeCost = baseShapeCost + chosenExtra
     if (shapeCost < bestCost) {
       bestCost = shapeCost
       bestBase = chosenBase

@@ -548,4 +548,62 @@ describe('voicings from the recorded pianist', () => {
       }
     }
   })
+  test('sequence voice-leading, cleanliness, smooth dynamics, and ballad legato (v4)', () => {
+    // Corpus shapes never emit hollow 2-PC stacks on 3+ notes, top-voice minor-2nd rubs, or spans > 22
+    const al = songs.find((s) => s.title === 'Autumn Leaves')!
+    const alPerf = buildPerformance(al, { ...DEFAULT_SETTINGS, countIn: 'off', repeats: 3, style: 'Jazz-Medium Swing', tempo: 140 })
+    const groupHits = (evs: { time: number; midi: number; dur: number; vel: number }[]) => {
+      const hits: { t: number; notes: number[]; dur: number; vels: number[] }[] = []
+      for (const e of evs) {
+        const last = hits[hits.length - 1]
+        if (last && e.time - last.t < 0.055) {
+          last.notes.push(e.midi)
+          last.dur = Math.max(last.dur, e.dur)
+          last.vels.push(e.vel)
+        } else {
+          hits.push({ t: e.time, notes: [e.midi], dur: e.dur, vels: [e.vel] })
+        }
+      }
+      for (const h of hits) h.notes.sort((a, b) => a - b)
+      return hits
+    }
+    const alComp = alPerf.events.filter((e) => e.kind === 'note' && e.track === 'chords') as { time: number; midi: number; dur: number; vel: number }[]
+    const alHits = groupHits(alComp)
+    let cliffCount = 0
+    for (let i = 0; i < alHits.length; i++) {
+      const ns = alHits[i].notes
+      expect(ns[ns.length - 1]).toBeLessThanOrEqual(77)
+      expect(ns[ns.length - 1] - ns[0]).toBeLessThanOrEqual(22)
+      if (ns.length >= 3) {
+        expect(new Set(ns.map((n) => n % 12)).size).toBeGreaterThanOrEqual(3)
+        expect(ns[ns.length - 1] - ns[ns.length - 2]).not.toBe(1)
+      }
+      if (i > 0) {
+        const p = alHits[i - 1].notes
+        if (Math.abs(ns[ns.length - 1] - p[p.length - 1]) > 10) cliffCount++
+      }
+    }
+    expect(cliffCount / Math.max(1, alHits.length - 1)).toBeLessThan(0.03)
+    // Expressive velocity phrasing has positive lag-1 autocorrelation (smooth phrase arcs, not white noise)
+    const vels = alHits.map((h) => h.vels.reduce((a, b) => a + b, 0) / h.vels.length)
+    const mv = vels.reduce((a, b) => a + b, 0) / vels.length
+    let num = 0, den = 0
+    for (let i = 1; i < vels.length; i++) {
+      num += (vels[i - 1] - mv) * (vels[i] - mv)
+      den += (vels[i] - mv) ** 2
+    }
+    expect(num / Math.max(1e-9, den)).toBeGreaterThan(0.25)
+    // Slow ballad stays <= Db5 (73) and never emits isolated <0.45-beat staccato blips
+    const bb = songs.find((s) => s.title === 'But Beautiful')!
+    const bbTempo = 65
+    const bbSpb = 60 / bbTempo
+    const bbPerf = buildPerformance(bb, { ...DEFAULT_SETTINGS, countIn: 'off', repeats: 2, style: 'Jazz-Ballad Swing', tempo: bbTempo })
+    const bbHits = groupHits(bbPerf.events.filter((e) => e.kind === 'note' && e.track === 'chords') as { time: number; midi: number; dur: number; vel: number }[])
+    for (let i = 0; i < bbHits.length; i++) {
+      const ns = bbHits[i].notes
+      expect(ns[ns.length - 1]).toBeLessThanOrEqual(73)
+      const gapBeats = i + 1 < bbHits.length ? (bbHits[i + 1].t - bbHits[i].t) / bbSpb : 4
+      if (gapBeats >= 0.75) expect(bbHits[i].dur / bbSpb).toBeGreaterThanOrEqual(0.42)
+    }
+  })
 })

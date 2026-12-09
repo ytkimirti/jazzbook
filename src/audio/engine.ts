@@ -716,10 +716,10 @@ export function loadKit(ctx: BaseAudioContext, drums: Iterable<Drum>): Promise<v
   return Promise.all(jobs).then(() => undefined)
 }
 
-// loudness of each recorded piece next to the rest of the band
+// loudness of each recorded piece next to the rest of the band (balanced against real jazz trio recordings)
 const KIT_GAIN: Partial<Record<Drum, number>> = {
-  kick: 1.07, snare: 1.9, ghost: 4.2, rim: 1.65, hat: 0.35, hatFoot: 1.7, hatOpen: 1.25, ride: 1.4, rideBell: 3, crash: 3, tom: 3.6,
-  congaHigh: 2.5, congaLow: 3.3, congaSlap: 3.8, bongo: 3.8, shaker: 1.8, clave: 5.2, cowbell: 1.37, guiro: 5.2, tambourine: 4.7,
+  kick: 1.0, snare: 1.3, ghost: 2.1, rim: 1.2, hat: 0.35, hatFoot: 1.6, hatOpen: 1.1, ride: 1.25, rideBell: 2.0, crash: 1.7, tom: 1.8,
+  congaHigh: 2.0, congaLow: 2.6, congaSlap: 2.8, bongo: 2.8, shaker: 1.3, clave: 3.8, cowbell: 1.15, guiro: 3.8, tambourine: 3.4,
 }
 // count-in and metronome clicks all hit as loud as each other (same max momentary loudness of
 // the sample, ffmpeg ebur128, -26.9 LUFS before the mix), so changing the sound keeps the level
@@ -859,6 +859,9 @@ function busCompressor(ctx: BaseAudioContext, out: AudioNode = ctx.destination) 
   return c
 }
 
+// Track bus scaling matched to real jazz trio balance (piano ~7 dB under bass, drums sitting warmly under piano)
+const TRACK_GAIN: Record<Track, number> = { chords: 1.25, pad: 1, bass: 1.3, drums: 0.46 }
+
 function buildGraph(ctx: BaseAudioContext, s: PlaySettings, out: AudioNode = ctx.destination): Graph {
   const master = ctx.createGain()
   master.gain.value = s.master
@@ -869,22 +872,28 @@ function buildGraph(ctx: BaseAudioContext, s: PlaySettings, out: AudioNode = ctx
   reverbSend.gain.value = s.reverb
   reverbSend.connect(reverb).connect(master)
   // a little stereo placement, like a trio on a small stage
-  const mk = (v: number, pan: number, send: number) => {
+  const mk = (v: number, pan: number, send: number, filter?: BiquadFilterNode) => {
     const g = ctx.createGain()
     g.gain.value = v
+    const tail: AudioNode = filter ? g.connect(filter) : g
     const p = ctx.createStereoPanner()
     p.pan.value = pan
-    g.connect(p).connect(master)
+    tail.connect(p).connect(master)
     const sg = ctx.createGain()
     sg.gain.value = send
-    g.connect(sg).connect(reverbSend)
+    tail.connect(sg).connect(reverbSend)
     return g
   }
+  // Gentle high-shelf tames bright overhead cymbal sizzle to match warm vintage jazz drum recordings
+  const drumTone = ctx.createBiquadFilter()
+  drumTone.type = 'highshelf'
+  drumTone.frequency.value = 5500
+  drumTone.gain.value = -4.5
   const tracks = {
-    chords: mk(s.volumes.chords, -0.2, 1),
-    pad: mk(s.volumes.pad, 0.25, 1.2),
-    bass: mk(s.volumes.bass * 1.3, 0.05, 0.4),
-    drums: mk(s.volumes.drums, 0.1, 0.7),
+    chords: mk(s.volumes.chords * TRACK_GAIN.chords, -0.2, 1),
+    pad: mk(s.volumes.pad * TRACK_GAIN.pad, 0.25, 1.2),
+    bass: mk(s.volumes.bass * TRACK_GAIN.bass, 0.05, 0.4),
+    drums: mk(s.volumes.drums * TRACK_GAIN.drums, 0.1, 0.65, drumTone),
   }
   // clicks sit in the middle, mostly dry, with a little of the room so they sound like the drummer's sticks
   const clickGain = ctx.createGain()
@@ -1098,8 +1107,9 @@ export class Player {
     this.graph.master.gain.setTargetAtTime(s.master, t, 0.02)
     this.graph.reverbSend.gain.setTargetAtTime(s.reverb, t, 0.02)
     this.graph.clickGain.gain.setTargetAtTime(clickLevel(s.countInVolume), t, 0.02)
-    for (const k of ['chords', 'pad', 'drums'] as Track[]) this.graph.tracks[k].gain.setTargetAtTime(s.volumes[k], t, 0.02)
-    this.graph.tracks.bass.gain.setTargetAtTime(s.volumes.bass * 1.3, t, 0.02)
+    for (const k of ['chords', 'pad', 'bass', 'drums'] as Track[]) {
+      this.graph.tracks[k].gain.setTargetAtTime(s.volumes[k] * TRACK_GAIN[k], t, 0.02)
+    }
   }
 
   /** restart from the current position with new settings */

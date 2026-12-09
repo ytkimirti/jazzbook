@@ -965,45 +965,47 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number): {
           comp(m, notes, ch.length > 1 ? ch.map((b) => [b, 1.8] as [number, number]) : [[0, B - 0.1, 0.5], [s8(2), 1.2, 0.35]])
         }
       } else swingComp(m, notes, tempo, 'swing')
-      // drums
+      // drums (restrained jazz trio pocket matched to real play-along recordings)
       if (brushes) {
         for (let b = 0; b < B; b++) {
-          D(b, 'brush', 0.8)
-          if (b % 2 === 1) D(b, 'brushTap', 0.6)
-          D(b, 'kick', 0.12)
+          D(b, 'brush', 0.65)
+          if (b % 2 === 1) D(b, 'brushTap', 0.42)
+          D(b, 'kick', 0.09)
         }
-        for (let b = 1; b < B; b += 2) D(s8(b), 'brushTap', 0.35)
-        if (m.final || (m.sectionEnd && rand() < 0.3 + 0.5 * e)) {
-          D(B - 1, 'brushTap', 0.7)
-          D(s8(B - 1), 'snare', 0.35)
+        for (let b = 1; b < B; b += 2) D(s8(b), 'brushTap', 0.24)
+        if (m.final || (m.sectionEnd && rand() < 0.25 + 0.4 * e)) {
+          D(B - 1, 'brushTap', 0.5)
+          D(s8(B - 1), 'snare', 0.24)
         }
       } else {
         for (let b = 0; b < B; b++) {
-          D(b, 'ride', b % 2 === 1 ? 0.85 : 0.7)
+          // Real jazz swing leans into beats 2 and 4 with a warm, tucked skip note
+          D(b, 'ride', b % 2 === 1 ? 0.76 : 0.56)
           if (b % 2 === 1) {
-            // in two the ride drops some skip notes
-            if (!inTwo || rand() < 0.5) D(s8(b), 'ride', 0.5)
-            D(b, 'hatFoot', 0.7)
+            if (!inTwo || rand() < 0.5) D(s8(b), 'ride', 0.38)
+            D(b, 'hatFoot', 0.68)
           }
-          D(b, 'kick', 0.12)
+          D(b, 'kick', 0.10)
         }
-        // the left hand talks back: a few ghost notes when it is calm, more as the band heats up
-        const chatter = e < 0.4 ? (rand() < 0.35 ? 1 : 0) : Math.floor(rand() * (1 + e * 3.2))
+        // Subtle snare comping (~0.4-0.7 hits/bar like real trio drummers, not constant chatter)
+        const chatter = e < 0.45 ? (rand() < 0.22 ? 1 : 0) : (rand() < 0.35 + 0.35 * e ? 1 : 0)
         for (let i = 0; i < chatter; i++) {
           const b = Math.floor(rand() * B)
-          D(rand() < 0.7 ? s8(b) : b + 1 / 3, 'ghost', 0.35 + rand() * 0.25)
+          D(rand() < 0.7 ? s8(b) : b + 1 / 3, 'ghost', 0.24 + rand() * 0.16)
         }
-        // and catches the piano's pushes with the snare (and a bass drum "bomb" when it burns)
+        // Selectively answer at most one piano push per bar
+        let answered = false
         for (const n of notes) {
-          if (n.track !== 'chords' || n.t < 1 || n.t % 1 < 0.3 || rand() > 0.15 + 0.6 * e) continue
-          D(n.t, 'snare', 0.35 + 0.3 * e)
-          if (e > 0.65 && rand() < 0.5) D(n.t, 'kick', 0.5)
+          if (answered || n.track !== 'chords' || n.t < 1 || n.t % 1 < 0.3 || rand() > 0.08 + 0.22 * e) continue
+          D(n.t, 'snare', 0.25 + 0.22 * e)
+          if (e > 0.72 && rand() < 0.3) D(n.t, 'kick', 0.34)
+          answered = true
         }
-        if (e > 0.65 && rand() < e - 0.45) D(s8(Math.floor(rand() * B)), 'kick', 0.45)
-        if (m.final || (m.sectionEnd && rand() < 0.3 + 0.6 * e)) swingFill(D, B, tempo, m.final ? 1 : e)
-        if (m.first && (m.barInPhrase === 0 || rand() < 0.3 + 0.6 * e)) {
-          D(0, 'crash', 0.35 + 0.3 * e)
-          D(0, 'kick', 0.35 + 0.25 * e)
+        if (e > 0.72 && rand() < e - 0.58) D(s8(Math.floor(rand() * B)), 'kick', 0.32)
+        if (m.final || (m.sectionEnd && rand() < 0.25 + 0.45 * e)) swingFill(D, B, tempo, m.final ? 0.85 : e)
+        if (m.first && (m.barInPhrase === 0 || rand() < 0.22 + 0.35 * e)) {
+          D(0, 'crash', 0.24 + 0.22 * e)
+          D(0, 'kick', 0.26 + 0.2 * e)
         }
       }
       break
@@ -1013,11 +1015,11 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number): {
       if (B >= 3) walkingBass(m, notes, m.barInPhrase % 4 === 3 || rand() < 0.3 ? 1 : 2, tempo)
       if (RHYTHM_TUNING.corpus && BANK_WALTZ.figs.length) swingComp(m, notes, tempo, 'waltz')
       else comp(m, notes, pick([[[1, 0.6], [2, 0.6]], [[s8(1), 0.5]], [[0, 1.5], [2, 0.5]], [[1, 0.5], [s8(2), 0.4]]]))
-      for (let b = 0; b < B; b++) D(b, 'ride', b === 0 ? 0.8 : 0.6)
-      D(s8(1), 'ride', 0.45)
-      D(2, 'hatFoot', 0.6)
-      D(0, 'kick', 0.25)
-      if (m.first && m.barInPhrase === 0) D(0, 'crash', 0.4)
+      for (let b = 0; b < B; b++) D(b, 'ride', b === 0 ? 0.68 : 0.50)
+      D(s8(1), 'ride', 0.35)
+      D(2, 'hatFoot', 0.55)
+      D(0, 'kick', 0.18)
+      if (m.first && m.barInPhrase === 0) D(0, 'crash', 0.30)
       break
     }
     case 'ballad':
@@ -1052,12 +1054,12 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number): {
       const odd = m.barInPhrase % 2 === 1
       if (RHYTHM_TUNING.corpus && BANK_BOSSA.figs.length) swingComp(m, notes, tempo, 'bossa')
       else comp(m, notes, odd ? [[1, 0.45], [2.5, 0.9]] : [[0, 0.9], [1.5, 0.45], [3, 0.45]], 'chords')
-      for (let k = 0; k < B * 2; k++) D(k / 2, 'shaker', k % 2 ? 0.4 : 0.7)
-      for (const t of odd ? [1, 2.5] : [0, 1.5, 3]) D(t, 'rim', 0.7)
-      D(0, 'kick', 0.6)
-      D(1.5, 'kick', 0.35)
-      D(2, 'kick', 0.6)
-      D(3.5, 'kick', 0.35)
+      for (let k = 0; k < B * 2; k++) D(k / 2, 'shaker', k % 2 ? 0.28 : 0.48)
+      for (const t of odd ? [1, 2.5] : [0, 1.5, 3]) D(t, 'rim', 0.52)
+      D(0, 'kick', 0.48)
+      D(1.5, 'kick', 0.28)
+      D(2, 'kick', 0.48)
+      D(3.5, 'kick', 0.28)
       break
     }
     case 'samba': {
@@ -1264,14 +1266,14 @@ function swingFill(D: Hitter, B: number, tempo: number, e: number) {
   if (e > 0.75 && tempo < 230 && B >= 3) {
     // two beats of triplets around the kit, ending on the kick
     const seq: Drum[] = r < 0.5 ? ['snare', 'snare', 'tom', 'snare', 'tom', 'kick'] : ['snare', 'tom', 'tom', 'snare', 'snare', 'kick']
-    seq.forEach((d, i) => D(last - 1 + i / 3, d, 0.38 + i * 0.06))
-  } else if (r < 0.4 && tempo < 260) [0, 1 / 3, 2 / 3].forEach((x, i) => D(last + x, i === 2 && rand() < 0.4 ? 'tom' : 'snare', 0.4 + i * 0.1))
+    seq.forEach((d, i) => D(last - 1 + i / 3, d, 0.26 + i * 0.04))
+  } else if (r < 0.4 && tempo < 260) [0, 1 / 3, 2 / 3].forEach((x, i) => D(last + x, i === 2 && rand() < 0.4 ? 'tom' : 'snare', 0.28 + i * 0.06))
   else if (r < 0.75) {
-    D(swing8(last, tempo), 'snare', 0.62)
-    D(swing8(last, tempo), 'kick', 0.5)
+    D(swing8(last, tempo), 'snare', 0.44)
+    D(swing8(last, tempo), 'kick', 0.34)
   } else {
-    D(last, 'tom', 0.5)
-    D(swing8(last, tempo), 'snare', 0.62)
+    D(last, 'tom', 0.36)
+    D(swing8(last, tempo), 'snare', 0.44)
   }
 }
 

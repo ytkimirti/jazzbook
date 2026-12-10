@@ -8,6 +8,7 @@
 //    the takes panel plays these so the balance and the sync slider can fix things afterwards.
 import { effectiveTempo, player, type PlaySettings } from '../audio/engine'
 import { transposeKey } from '../lib/chords'
+import { iosHomeScreen, saveFile } from '../lib/saveFile'
 import type { Song } from '../lib/ireal'
 import { takes } from './db'
 import { isAppleWebKit, makeTake, MAX_TAKE_SECONDS, mediaErrorMessage, pickMime, roundTripLatency, takeFileName, type TakeMeta } from './takes'
@@ -358,9 +359,9 @@ export class Recorder {
       this.set({ ...IDLE, saved: meta, notice: this.state.notice })
       this.askPersist()
     } catch {
-      // keep the take anyway: hand it over as a download
-      downloadBlob(main, takeFileName(meta))
-      this.set({ ...IDLE, error: 'Not enough space to keep the take here, so it was downloaded instead' })
+      // keep the take anyway: hand it over as a file
+      void saveFile(new File([main], takeFileName(meta), { type: main.type.split(';')[0] }), 'Take ready')
+      this.set({ ...IDLE, error: iosHomeScreen() ? 'Not enough space to keep the take here. Share it to save it somewhere else.' : 'Not enough space to keep the take here, so it was downloaded instead' })
     }
   }
 
@@ -407,16 +408,6 @@ export class Recorder {
     this.askedPersist = true
     void navigator.storage?.persist?.().catch(() => {})
   }
-}
-
-export function downloadBlob(blob: Blob, name: string) {
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(blob)
-  a.download = name
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(a.href), 30_000)
 }
 
 export const recorder = new Recorder()

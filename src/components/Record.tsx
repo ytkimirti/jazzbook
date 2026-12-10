@@ -5,7 +5,8 @@ import type { PlaySettings } from '../audio/engine'
 import type { Song } from '../lib/ireal'
 import { takes } from '../record/db'
 import { maxAdjustSeconds, maxDecodeSeconds, renderTakeWav, takePlayback } from '../record/playback'
-import { canRecord, downloadBlob, recorder } from '../record/recorder'
+import { downloadBlob, saveFile } from '../lib/saveFile'
+import { canRecord, recorder } from '../record/recorder'
 import { deletedSongTakes, formatBytes, formatDuration, keyLabel, MAX_OFFSET_MS, MIN_OFFSET_MS, storageWarning, takeDate, takeFileName, type TakeMeta } from '../record/takes'
 import { songById, useStore } from '../state/store'
 import './record.css'
@@ -444,7 +445,7 @@ function TakesPanel({ songId, title, onClose }: { songId: string; title: string;
     setBusy(t.id)
     try {
       const f = needsMix(t) && prepared?.key === mixKey(t) ? prepared.file : await exportFile(t)
-      downloadBlob(f, f.name)
+      void saveFile(f, 'Take ready')
     } catch {
       setUi({ toast: 'Could not export the take' })
     } finally {

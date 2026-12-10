@@ -1,5 +1,4 @@
-// A PDF of a chart, made on the device. Home Screen web apps on iPhone and iPad ignore
-// window.print(), so there the chart goes to the share sheet as a file (Print, Save to Files).
+// A PDF of a chart, made on the device, for where window.print() does nothing (see saveFile.ts).
 import type { ReactElement } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
@@ -11,15 +10,6 @@ const MARGIN = 36 // half an inch
 
 const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()))
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
-
-/** iPhone and iPad Home Screen apps: print does nothing there, but the share sheet takes a PDF */
-export function sharesPdf(): boolean {
-  try {
-    return (navigator as Navigator & { standalone?: boolean }).standalone === true && !!navigator.canShare?.({ files: [new File([''], 'x.pdf', { type: 'application/pdf' })] })
-  } catch {
-    return false
-  }
-}
 
 async function dataUrl(url: string): Promise<string> {
   const blob = await (await fetch(url)).blob()

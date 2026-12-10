@@ -4,6 +4,7 @@ import { effectiveTempo, INSTRUMENTS, player, practiceTempoRamp, RANDOM_KEY, ren
 import { STYLES, styleFor, type Track } from '../audio/styles'
 import { MAJOR_KEYS, MINOR_KEYS, instrumentShift, keyRoot, prettyKey, transposeKey } from '../lib/chords'
 import type { Song } from '../lib/ireal'
+import { saveFile } from '../lib/saveFile'
 import { useStore } from '../state/store'
 import { RecordControls } from './Record'
 
@@ -110,12 +111,8 @@ const PRACTICE_TRANSPOSE = [
   { v: RANDOM_KEY, n: 'Random key' },
 ]
 
-function download(blob: Blob, name: string) {
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(blob)
-  a.download = name
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000)
+function download(blob: Blob, name: string, label: string) {
+  void saveFile(new File([blob], name, { type: blob.type }), label)
 }
 
 export interface PlayerProps {
@@ -465,7 +462,7 @@ export function PlayerPanel(props: PlayerProps) {
             onClick={async () => {
               setExporting('Rendering…')
               try {
-                download(await renderWav(song, settings), `${song.title}.wav`)
+                download(await renderWav(song, settings), `${song.title}.wav`, 'Audio ready')
               } catch {
                 alert('Audio export failed. Try fewer repeats, or check your connection for the sounds.')
               } finally {
@@ -475,7 +472,7 @@ export function PlayerPanel(props: PlayerProps) {
           >
             {exporting || 'Audio (WAV)'}
           </button>
-          <button className="btn" onClick={() => download(renderMidi(song, settings), `${song.title}.mid`)}>
+          <button className="btn" onClick={() => download(renderMidi(song, settings), `${song.title}.mid`, 'MIDI ready')}>
             MIDI
           </button>
         </div>

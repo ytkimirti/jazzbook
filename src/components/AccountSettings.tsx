@@ -1,5 +1,6 @@
 // Settings sections: optional account (sign in to sync) and backup/restore file.
 import { useEffect, useRef, useState } from 'react'
+import { iosHomeScreen, saveFile } from '../lib/saveFile'
 import { getState, mergePrefs, setPrefs, setUser, useStore } from '../state/store'
 import { confirmSwitch, deleteAccount, deleteSyncedData, openProfile, requestPersistentStorage, signIn, signOut, syncNow, uploadAgain, useAccount, type Account as AccountState } from '../sync/account'
 import type { Backup } from '../sync/backup'
@@ -28,16 +29,12 @@ function summary(u: Parameters<typeof dataSummary>[0]): string {
 
 const backup = () => import('../sync/backup')
 
-/** Downloads a backup file of everything on this device; returns its file name. */
+/** Saves a backup file of everything on this device; returns its file name, or '' when the share was cancelled. */
 async function downloadBackup(): Promise<string> {
   const { backupFileName, makeBackup } = await backup()
   const s = getState()
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(new Blob([makeBackup(s.user, s.prefs)], { type: 'application/json' }))
-  a.download = backupFileName()
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
-  return a.download
+  const file = new File([makeBackup(s.user, s.prefs)], backupFileName(), { type: 'application/json' })
+  return (await saveFile(file, 'Backup ready')) ? file.name : ''
 }
 
 function Card({ acc }: { acc: AccountState }) {
@@ -91,7 +88,8 @@ function SwitchBox({ acc, from, unsynced }: { acc: AccountState; from: string; u
             onClick={async () => {
               setBusy(true)
               try {
-                setFile(await downloadBackup())
+                const name = await downloadBackup()
+                if (name) setFile(name)
               } finally {
                 setBusy(false)
               }
@@ -101,7 +99,7 @@ function SwitchBox({ acc, from, unsynced }: { acc: AccountState; from: string; u
           </button>
         </li>
         <li>
-          <span>{file ? <>Check that <b>{file}</b> is in your downloads, then switch.</> : 'Then switch.'}</span>
+          <span>{file ? <>Check that <b>{file}</b> is {iosHomeScreen() ? 'saved' : 'in your downloads'}, then switch.</> : 'Then switch.'}</span>
           {!!unsynced && file && (
             <label className="account-check">
               <input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} /> I have the backup. Remove the unsynced changes from this device.

@@ -574,11 +574,13 @@ function chooseRhythm(energy: number, head: boolean, tempo: number, density: num
     prevChgSig = chgSig
     if (figureWeights.size > 256) figureWeights.clear()
     const fastTempoPenalty = bank === BANK_FAST ? Math.max(0, tempo - 255) / 60 : Math.max(0, tempo - 175) / 55
+    // Leave breathing room for a soloist playing over the track (especially in slow ballads)
+    const calmBias = mode === 'ballad' ? -0.60 : mode === 'bossa' ? -0.20 : -0.20
     if (density === 0) {
       // exponential tilt shifts the mean with energy, head, tempo and phrase momentum without crushing the natural variance
       const shift = (energy - .55) * RHYTHM_TUNING.energy - (head ? RHYTHM_TUNING.head : 0) - (mode === 'swing' ? fastTempoPenalty : 0)
       const momentum = prevFigHits >= 0 ? (prevFigHits - bank.mean) * RHYTHM_TUNING.auto : 0
-      const tilt = Math.max(-0.55, Math.min(0.55, shift * RHYTHM_TUNING.tilt + momentum))
+      const tilt = Math.max(-0.85, Math.min(0.55, shift * RHYTHM_TUNING.tilt + calmBias + momentum))
       const tq = Math.round(tilt * 20)
       const key = `n|${bank.id}|${changes.join('.')}|${tq}|${RHYTHM_TUNING.mismatch}`
       let weights = figureWeights.get(key)
@@ -598,7 +600,8 @@ function chooseRhythm(energy: number, head: boolean, tempo: number, density: num
       return
     }
     // sparse / busy settings move the target further and hold it tighter
-    const target = Math.max(1.0, bank.mean + (energy - .55) * RHYTHM_TUNING.energy - (head ? RHYTHM_TUNING.head : 0) - (mode === 'swing' ? fastTempoPenalty : 0)
+    const baseMean = Math.max(1.2, bank.mean + calmBias * 1.4)
+    const target = Math.max(1.0, baseMean + (energy - .55) * RHYTHM_TUNING.energy - (head ? RHYTHM_TUNING.head : 0) - (mode === 'swing' ? fastTempoPenalty : 0)
       + density * (density < 0 ? RHYTHM_TUNING.sparse : RHYTHM_TUNING.density))
     const spread = RHYTHM_TUNING.spread
     const key = `d|${bank.id}|${changes.join('.')}|${Math.round(target * 4)}|${spread}|${RHYTHM_TUNING.mismatch}`
@@ -702,7 +705,7 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
         const pos = slot / 2 - compClock
         if (pos < 0 || pos >= span) continue
         const t = slot % 2 ? eighthAt(at + Math.floor(pos)) : at + pos
-        if (!spaceAt(t) || !harmonyAt(t) || (compTie && t < Math.max(.45, compTieUntil - .08))) continue
+        if (!spaceAt(t) || !harmonyAt(t) || (compTie && t < Math.max(.45, compTieUntil - .02))) continue
         if (m.blockEnd && t > B - .51) continue
         hits.push(t)
         rings.set(t, eighths)
@@ -728,7 +731,7 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     // sparse comping lets the bass state some changes alone, when there is a bass (never two empty bars in a row, and not in slow ballads)
     if (figures && mode !== 'ballad' && (m.density ?? 0) < 0 && m.bass !== false && !m.first && compEmpty === 0 && rand() < .5) continue
     // a change the figure missed: push it, answer just after it, or land on it (never clashing with a tied chord from the previous bar)
-    const tiedAt = (x: number) => compTie && x < compTieUntil - .08
+    const tiedAt = (x: number) => compTie && x < compTieUntil - .02
     const push = c.beat >= 1 ? eighthAt(c.beat - 1) : -1
     const late = c.beats > 1 ? eighthAt(c.beat) : -1
     const off2 = c.beat === 0 && c.beats >= 2 ? 1 : -1
@@ -804,10 +807,26 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
       length = rand() < .35 ? .50 + rand() * .95 : .16 + rand() * .24
     }
     const avail = Math.max(.09, end - time - (mode === 'ballad' ? .025 : .042))
-    // Warm ballad phrasing: prevent isolated <0.45b staccato blips while keeping natural breathing and pickups
+    // Acoustic sustain pedal behavior: MIDI transcriptions capture key-release, whereas real accompanists
+    // hold chords warmly with the pedal whenever space opens ahead so a soloist has a harmonic cushion to play over.
+    const nextIsClose = hits[i + 1] !== undefined && hits[i + 1] - t <= .90
     if (mode === 'ballad') {
-      if (avail >= .75 && length < .48) length = Math.min(avail * .78, .48 + rand() * .34)
-      else if (avail < .75 && length < .30) length = Math.min(avail, .30 + rand() * .10)
+      if (avail >= .75) length = Math.max(length, avail * (.80 + rand() * .15))
+      else length = Math.max(length, Math.min(avail, .38 + rand() * .14))
+    } else if (!nextIsClose && avail >= .75) {
+      const holdWarm = mode === 'bossa'
+        ? rand() < .88
+        : (push || prevWasPickup || !up || rand() < .72)
+      if (holdWarm) {
+        const fill = mode === 'bossa' ? (.70 + rand() * .20) : (.62 + rand() * .26)
+        length = Math.max(length, Math.min(avail, Math.max(.82, avail * fill)))
+      } else {
+        // Occasional crisp punchy comp stab (still present and woody, never a tiny 0.12b blip)
+        length = Math.max(length, Math.min(avail, .36 + rand() * .26))
+      }
+    } else if (nextIsClose) {
+      // Quick pickup into a landing chord ("dit-BAAAAH"): crisp articulation without feeling clipped
+      length = Math.max(length, Math.min(avail, .24 + rand() * .16))
     }
     const d = Math.max(.09, Math.min(avail, length))
     const size = 2 + weightedIndex(COMP_SIZE) + Number(m.rich)

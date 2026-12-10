@@ -792,7 +792,9 @@ function playSample(ctx: BaseAudioContext, out: AudioNode, inst: string, midi: n
       g.gain.exponentialRampToValueAtTime(level, until)
     }
   }
-  const release = inst === 'piano' && dur >= 0.85 ? d.release * 1.35 : d.release
+  const release = inst === 'piano'
+    ? (dur >= 0.45 ? 0.38 : 0.28)
+    : inst === 'guitar' && dur >= 0.45 ? 0.28 : d.release
   g.gain.setValueAtTime(level, end)
   g.gain.exponentialRampToValueAtTime(0.0001, end + release)
   if (BRIGHTNESS[inst]) {

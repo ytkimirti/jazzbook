@@ -70,7 +70,7 @@ function pageSize(): [number, number] {
   return /-(US|CA|MX|PH|CL|CO|VE)$/i.test(navigator.language) ? [612, 792] : [595.28, 841.89]
 }
 
-const ascii = (s: string) => new TextEncoder().encode(s)
+const ascii = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0) & 0xff)
 
 /** a PDF string for the document title: UTF-16 with a byte order mark, so any title survives */
 function pdfText(s: string): string {
@@ -102,7 +102,7 @@ export function onePagePdf(img: PdfImage, page: [number, number], at: [number, n
     [`<< /Length ${content.length} >>`, ascii(content)],
     `<< /Title ${pdfText(title)} /Producer (jazzbook.app) >>`,
   ]
-  const parts: Uint8Array[] = [ascii('%PDF-1.4\n%\xC2\xB5\xC2\xB6\n')]
+  const parts: Uint8Array[] = [ascii('%PDF-1.4\n%\xB5\xB6\xB7\xB8\n')]
   let size = parts[0].length
   const offsets: number[] = []
   const push = (b: Uint8Array) => {
@@ -157,8 +157,9 @@ export async function chartPdf(chart: ReactElement, title: string): Promise<File
     await nextFrame()
     const el = host.querySelector<HTMLElement>('.chart')
     if (!el) throw new Error('no chart')
-    const w = Math.ceil(el.offsetWidth)
-    const h = Math.ceil(el.offsetHeight)
+    const rect = el.getBoundingClientRect()
+    const w = Math.ceil(rect.width)
+    const h = Math.ceil(rect.height)
     const vars = ['--chord-font']
       .map((v) => `${v}:${getComputedStyle(el).getPropertyValue(v)}`)
       .join(';')

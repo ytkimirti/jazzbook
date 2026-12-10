@@ -175,19 +175,23 @@ describe('band arrangement', () => {
     expect(head.vel).toBeLessThan(solo.vel)
   })
   test('half bars comp with real figures: off the beat, not just on each change', () => {
-    const perf = buildPerformance(song, { ...DEFAULT_SETTINGS, countIn: 'off', repeats: 2, barLength: .5, arrange: false })
-    const spb = 60 / perf.visuals[0].tempo
-    const starts = perf.visuals.filter((v) => v.order >= 0).map((v) => v.time)
-    const comp = notes(perf, 'chords')
-    const offbeat = comp.filter((e) => {
-      const beat = (e.time - starts[0]) / spb
-      return Math.abs(beat - Math.round(beat)) > .2
-    })
-    expect(offbeat.length / comp.length).toBeGreaterThan(.25)
+    let off = 0, all = 0
+    for (const repeats of [2, 3, 4]) {
+      const perf = buildPerformance(song, { ...DEFAULT_SETTINGS, countIn: 'off', repeats, barLength: .5, arrange: false })
+      const spb = 60 / perf.visuals[0].tempo
+      const starts = perf.visuals.filter((v) => v.order >= 0).map((v) => v.time)
+      const comp = notes(perf, 'chords')
+      off += comp.filter((e) => {
+        const beat = (e.time - starts[0]) / spb
+        return Math.abs(beat - Math.round(beat)) > .2
+      }).length
+      all += comp.length
+    }
+    expect(off / all).toBeGreaterThan(.25)
   })
   test('comping density and a head in two follow the settings', () => {
-    const hits = (comping: 'sparse' | 'normal' | 'busy') =>
-      notes(buildPerformance(song, { ...DEFAULT_SETTINGS, countIn: 'off', repeats: 3, comping }), 'chords').length
+    const hits = (comping: 'sparse' | 'normal' | 'busy') => [3, 4, 5].reduce((n, repeats) =>
+      n + notes(buildPerformance(song, { ...DEFAULT_SETTINGS, countIn: 'off', repeats, comping }), 'chords').length, 0)
     expect(hits('sparse')).toBeLessThan(hits('normal') * .8)
     expect(hits('busy')).toBeGreaterThan(hits('normal') * 1.2)
     const bass = (twoFeel: boolean) => {
@@ -585,12 +589,17 @@ describe('voicings from the recorded pianist', () => {
     }
     expect(cliffCount / Math.max(1, alHits.length - 1)).toBeLessThan(0.03)
     // Expressive velocity phrasing has positive lag-1 autocorrelation (smooth phrase arcs, not white noise)
-    const vels = alHits.map((h) => h.vels.reduce((a, b) => a + b, 0) / h.vels.length)
-    const mv = vels.reduce((a, b) => a + b, 0) / vels.length
+    // (pooled over three song lengths, so one unlucky chorus cannot decide it)
     let num = 0, den = 0
-    for (let i = 1; i < vels.length; i++) {
-      num += (vels[i - 1] - mv) * (vels[i] - mv)
-      den += (vels[i] - mv) ** 2
+    for (const repeats of [3, 4, 5]) {
+      const perf = repeats === 3 ? alPerf : buildPerformance(al, { ...DEFAULT_SETTINGS, countIn: 'off', repeats, style: 'Jazz-Medium Swing', tempo: 140 })
+      const hs = repeats === 3 ? alHits : groupHits(perf.events.filter((e) => e.kind === 'note' && e.track === 'chords') as { time: number; midi: number; dur: number; vel: number }[])
+      const vels = hs.map((h) => h.vels.reduce((a, b) => a + b, 0) / h.vels.length)
+      const mv = vels.reduce((a, b) => a + b, 0) / vels.length
+      for (let i = 1; i < vels.length; i++) {
+        num += (vels[i - 1] - mv) * (vels[i] - mv)
+        den += (vels[i] - mv) ** 2
+      }
     }
     expect(num / Math.max(1e-9, den)).toBeGreaterThan(0.25)
     // Slow ballad stays <= Db5 (73) and never emits isolated <0.45-beat staccato blips

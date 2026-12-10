@@ -467,18 +467,23 @@ function corpusShapes(c: Chord, next: Chord | null): CorpusRow[] {
 }
 
 // weights fitted against the multi-pillar v4 benchmark; the offline corpus scripts adjust them to compare settings
+// noise/octNoise randomise the shape and octave choice; liveNoise/liveOctNoise replace them in swing and waltz (ballads and
+// bossa keep the calmer ones), where the recorded pianists move the top voice about half again as far as Jazzbook did (v7
+// scorer, checked through the recordings' own band-subtraction and transcription path)
 export const CORPUS_TUNING = {
   prior: 1.0, home: 0.62, low: 0.25, anchor: 0.03, octNoise: 0.50,
   octTopMove: 0.48, octLowMove: 0.28, lead: 0.14,
   shapeTopMove: 0.52, shapeLowMove: 0.25, shapeLead: 0.12, shapeHome: 0.45, shapeAnchor: 0.03,
   guideTone: 0.80, sameOverlap: 0.45, cliff: 0.25, sizeJump: 0.25, colorLock: 6.0,
-  sizePmi: 0.85, same: 1.35, noise: 0.92, minLow: 40, hold: 0.40, rich: 2,
+  sizePmi: 0.85, same: 1.35, noise: 0.92, minLow: 40, hold: 0.40, rich: 2, liveNoise: 2.0, liveOctNoise: 1.2,
 }
 
 export interface CorpusVoiceCtx {
   prevChord?: Chord | null
   sameGap?: number
   maxTop?: number
+  // swing and waltz: pick among good voicings more freely, as real pianists do (ballads and bossa stay calmer)
+  lively?: boolean
 }
 
 // Module-level scratch buffer for symmetric EMD (prev -> cur) to avoid per-call allocations
@@ -498,6 +503,11 @@ export function corpusVoice(
   const shapes = corpusShapes(c, next)
   if (shapes.length < 3) return null
   const T = CORPUS_TUNING
+  const noise = ctx?.lively ? T.liveNoise : T.noise
+  // the firm preferences (rich comping's fuller chords, a dominant keeping its colour) scale with the
+  // lively noise so they hold as firmly as at the 0.92 they were fitted with
+  const firm = ctx?.lively ? Math.max(1, T.liveNoise / 0.92) : 1
+  const octNoise = ctx?.lively ? T.liveOctNoise : T.octNoise
   const instLo = range ? Math.max(T.minLow, range[0]) : T.minLow
   const maxTop = ctx?.maxTop ?? 76
   const instHi = Math.min(range ? range[1] : 85, maxTop)
@@ -569,17 +579,17 @@ export function corpusVoice(
     let colorPen = 0
     if (checkColorLock) {
       if ((prevHasNat13 && !prevHasAlt13 && row.hasAlt13 && !row.hasNat13)
-        || (prevHasAlt13 && !prevHasNat13 && row.hasNat13 && !row.hasAlt13)) colorPen += T.colorLock
+        || (prevHasAlt13 && !prevHasNat13 && row.hasNat13 && !row.hasAlt13)) colorPen += T.colorLock * firm
       if ((prevHasNat9 && !prevHasAlt9 && row.hasAlt9 && !row.hasNat9)
-        || (prevHasAlt9 && !prevHasNat9 && row.hasNat9 && !row.hasAlt9)) colorPen += T.colorLock
+        || (prevHasAlt9 && !prevHasNat9 && row.hasNat9 && !row.hasAlt9)) colorPen += T.colorLock * firm
     }
     const sizeJumpPen = hasPrev ? T.sizeJump * Math.max(0, Math.abs(slen - prevLen) - 1) : 0
     const baseShapeCost = T.prior * row.prior
       + (pmiRow ? T.sizePmi * pmiRow[row.sizeIdx] : 0)
       + sizeJumpPen
       + colorPen
-      + (rich && slen < 5 ? T.rich : 0)
-      + Math.log(-Math.log(Math.max(1e-6, random()))) * T.noise
+      + (rich && slen < 5 ? T.rich * firm : 0)
+      + Math.log(-Math.log(Math.max(1e-6, random()))) * noise
 
     // Exact per-row negative credit bound so losing shapes exit before octave & EMD work
     // Cycle-of-4ths resolves prev7->cur3 (primary) and prev3->cur7; tritone sub resolves prev3->cur3 (primary) and prev7->cur7
@@ -693,7 +703,7 @@ export function corpusVoice(
 
       const octScore = T.home * hc + T.low * lc + T.anchor * anc
         + T.octTopMove * tm + T.octLowMove * lm + T.lead * symEmd + cliffPen + gtBonus + ovBonus
-        + (kMin < kMax ? Math.log(-Math.log(Math.max(1e-6, random()))) * T.octNoise : 0)
+        + (kMin < kMax ? Math.log(-Math.log(Math.max(1e-6, random()))) * octNoise : 0)
       if (octScore < bestOct) {
         bestOct = octScore
         chosenBase = base

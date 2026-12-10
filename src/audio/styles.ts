@@ -557,13 +557,13 @@ const BANK_BOSSA = parseFigures('bo', CORPUS_BOSSA_RHYTHMS)
 // often a two-bar window replays a whole phrase from compPhrases.ts with matching changes (repClass prices each chord type that
 // differs), repVel scales its recorded dynamics, repMix blends in the running velocity walk, repAnchor pulls its voicings toward
 // the last chord's register, repSkip leaves the changes it skipped to the bass, drift/driftAr move the dynamics slowly from phrase
-// to phrase, repGoal/repDensity steer a phrase to the hit count normal comping would play.
+// to phrase, repGoal/repDensity steer a phrase's hit count (a little under what the pianists play, leaving sparse comping room).
 // velAr/velStep/velMicro/velAcc shape the running velocity walk for everything else.
 export const RHYTHM_TUNING = {
   mismatch: 2.8, spread: 1.3, tilt: 0.11, auto: 0.10, energy: 2.2, head: 0.35, density: 3.0, sparse: 2.6, corpus: true,
   warm: 0.01, slowFrom: 126, land: 0.07, topCap: 77, pushStab: 0.91, ringGap: 4,
   skip: 0.19, fillLong: 0.53, fillStab: 0.51,
-  replay: 0.59, repClass: 1.4, repVel: 0.117, repMix: 0.48, repAnchor: 0.74, repSkip: 0.32, drift: 0.021, driftAr: 0.55, repGoal: 4, repDensity: 0.55,
+  replay: 0.59, repClass: 1.4, repVel: 0.117, repMix: 0.48, repAnchor: 0.74, repSkip: 0.32, drift: 0.021, driftAr: 0.55, repGoal: 4, repDensity: 0.75,
   velAr: 0.86, velStep: 0.051, velMicro: 0.018, velAcc: 0.15,
 }
 const figureWeights = new Map<string, number[]>()
@@ -1018,7 +1018,7 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     const maxTop = mode === 'ballad' ? 73 : RHYTHM_TUNING.topCap
     const holdShape = same && prevVoicing && prevVoicing[prevVoicing.length - 1] <= maxTop && rand() < holdProb * (RHYTHM_TUNING.corpus ? CORPUS_TUNING.hold : 1)
     sameHoldStreak = holdShape ? sameHoldStreak + 1 : 0
-    const voiceCtx = { prevChord: compPrevChord, sameGap: gapSinceLast, maxTop }
+    const voiceCtx = { prevChord: compPrevChord, sameGap: gapSinceLast, maxTop, lively: mode === 'swing' || mode === 'waltz' }
     const fallbackRange: [number, number] = [m.chordsRange ? m.chordsRange[0] : 40, Math.min(m.chordsRange ? m.chordsRange[1] : 85, maxTop)]
     const ph = phraseAt.get(t)
     const replayed = ph && !holdShape ? replayVoice(ph, c, m.chordsRange, maxTop, prevVoicing, same, m.rich, nextChord) : null

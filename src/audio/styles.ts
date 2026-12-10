@@ -575,7 +575,7 @@ function chooseRhythm(energy: number, head: boolean, tempo: number, density: num
     if (figureWeights.size > 256) figureWeights.clear()
     const fastTempoPenalty = bank === BANK_FAST ? Math.max(0, tempo - 255) / 60 : Math.max(0, tempo - 175) / 55
     // Leave breathing room for a soloist playing over the track (especially in slow ballads)
-    const calmBias = mode === 'ballad' ? -0.60 : mode === 'bossa' ? -0.20 : -0.20
+    const calmBias = mode === 'ballad' ? -0.60 : -0.20
     if (density === 0) {
       // exponential tilt shifts the mean with energy, head, tempo and phrase momentum without crushing the natural variance
       const shift = (energy - .55) * RHYTHM_TUNING.energy - (head ? RHYTHM_TUNING.head : 0) - (mode === 'swing' ? fastTempoPenalty : 0)
@@ -705,7 +705,7 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
         const pos = slot / 2 - compClock
         if (pos < 0 || pos >= span) continue
         const t = slot % 2 ? eighthAt(at + Math.floor(pos)) : at + pos
-        if (!spaceAt(t) || !harmonyAt(t) || (compTie && t < Math.max(.45, compTieUntil - .02))) continue
+        if (!spaceAt(t) || !harmonyAt(t) || (compTie && t < Math.max(.45, compTieUntil + .02))) continue
         if (m.blockEnd && t > B - .51) continue
         hits.push(t)
         rings.set(t, eighths)
@@ -731,7 +731,7 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     // sparse comping lets the bass state some changes alone, when there is a bass (never two empty bars in a row, and not in slow ballads)
     if (figures && mode !== 'ballad' && (m.density ?? 0) < 0 && m.bass !== false && !m.first && compEmpty === 0 && rand() < .5) continue
     // a change the figure missed: push it, answer just after it, or land on it (never clashing with a tied chord from the previous bar)
-    const tiedAt = (x: number) => compTie && x < compTieUntil - .02
+    const tiedAt = (x: number) => compTie && x < compTieUntil + .02
     const push = c.beat >= 1 ? eighthAt(c.beat - 1) : -1
     const late = c.beats > 1 ? eighthAt(c.beat) : -1
     const off2 = c.beat === 0 && c.beats >= 2 ? 1 : -1
@@ -806,7 +806,8 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     } else {
       length = rand() < .35 ? .50 + rand() * .95 : .16 + rand() * .24
     }
-    const avail = Math.max(.09, end - time - (mode === 'ballad' ? .025 : .042))
+    const pad = mode === 'ballad' ? .025 : .042
+    const avail = Math.max(.09, end - time - pad)
     // Acoustic sustain pedal behavior: MIDI transcriptions capture key-release, whereas real accompanists
     // hold chords warmly with the pedal whenever space opens ahead so a soloist has a harmonic cushion to play over.
     const nextIsClose = hits[i + 1] !== undefined && hits[i + 1] - t <= .90
@@ -828,7 +829,9 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
       // Quick pickup into a landing chord ("dit-BAAAAH"): crisp articulation without feeling clipped
       length = Math.max(length, Math.min(avail, .24 + rand() * .16))
     }
-    const d = Math.max(.09, Math.min(avail, length))
+    let d = Math.max(.09, Math.min(avail, length))
+    // Trim tiny untracked barline spillovers (<= B + 0.06) cleanly before beat 1 so they never overlap a downbeat hit
+    if (d + time > B - pad && d + time <= B + .06 && B - pad - time >= .09) d = B - pad - time
     const size = 2 + weightedIndex(COMP_SIZE) + Number(m.rich)
     const spread = pick(COMP_SPREAD) + (m.rich ? 3 : 0)
     const top = compTop + (rand() - .5) * 4

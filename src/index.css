@@ -2587,9 +2587,23 @@ input.range::-moz-range-thumb {
   font-weight: 700;
   padding: 0;
 }
-/* the only copy of a take: above the other messages, so another save's bar never covers it */
-.toast.share-ask.keep {
-  bottom: calc(142px + env(safe-area-inset-bottom));
+/* "<file> ready  Share" bars (src/lib/saveFile.ts): one column above the app's and the recorder's messages */
+.share-asks {
+  position: fixed;
+  left: 50%;
+  bottom: calc(190px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 62;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 24px);
+}
+.share-asks .toast {
+  position: static;
+  transform: none;
+  max-width: 100%;
 }
 .toast .share-ask-close {
   color: inherit;

@@ -30,7 +30,7 @@ function summary(u: Parameters<typeof dataSummary>[0]): string {
 const backup = () => import('../sync/backup')
 
 /** Saves a backup file of everything on this device; returns its file name, or '' when the share was cancelled. */
-async function downloadBackup(): Promise<string> {
+async function saveBackup(): Promise<string> {
   const { backupFileName, makeBackup } = await backup()
   const s = getState()
   const file = new File([makeBackup(s.user, s.prefs)], backupFileName(), { type: 'application/json' })
@@ -89,7 +89,7 @@ function SwitchBox({ acc, from, unsynced }: { acc: AccountState; from: string; u
             onClick={async () => {
               setBusy(true)
               try {
-                const name = await downloadBackup()
+                const name = await saveBackup()
                 if (name) setFile(name)
               } finally {
                 setBusy(false)
@@ -318,7 +318,7 @@ function BackupSection({ onToast }: { onToast: (s: string) => void }) {
     <>
       <p className="muted">Save all your songs, edits, playlists, favorites and settings to a file, and restore them on any device. Works without an account.</p>
       <div className="two">
-        <button className="btn" onClick={() => void downloadBackup()}>
+        <button className="btn" onClick={() => void saveBackup()}>
           Back Up My Data
         </button>
         <label className="btn file">

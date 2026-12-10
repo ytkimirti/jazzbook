@@ -51,6 +51,13 @@ function askToShare(file: File, label: string, title: string | undefined, keep: 
   return new Promise((resolve) => {
     const bar = document.createElement('div')
     bar.className = `toast share-ask${keep ? ' keep' : ''}`
+    // bars stack in one column above the app's own messages, so none covers another
+    let stack = document.querySelector<HTMLElement>('.share-asks')
+    if (!stack) {
+      stack = document.createElement('div')
+      stack.className = 'share-asks'
+      document.body.append(stack)
+    }
     bar.setAttribute('role', 'status')
     const text = document.createElement('span')
     text.textContent = label
@@ -65,6 +72,7 @@ function askToShare(file: File, label: string, title: string | undefined, keep: 
     const close = (shared: boolean) => {
       clearTimeout(timer)
       bar.remove()
+      if (stack && !stack.childElementCount) stack.remove()
       if (closeAsk === dismiss) closeAsk = null
       resolve(shared)
     }
@@ -77,13 +85,14 @@ function askToShare(file: File, label: string, title: string | undefined, keep: 
       if (!keep || confirm(`Discard ${file.name}? It isn't saved anywhere else.`)) close(false)
     }
     shareBtn.onclick = async () => {
-      shareBtn.disabled = true
+      // the share sheet can take its time (picking a folder): no timeout while it is open
+      clearTimeout(timer)
       const r = await share(file, title)
-      shareBtn.disabled = false
+      // a cancel closes it, unless it's the only copy; a failure leaves it up to try again
       if (r === 'shared') close(true)
-      else if (!keep && r !== 'busy') close(false)
+      else if (r === 'cancelled' && !keep) close(false)
     }
-    document.body.append(bar)
+    stack.append(bar)
   })
 }
 
@@ -97,7 +106,7 @@ interface SaveOptions {
 
 /**
  * Saves a file: a download, or in an iPhone or iPad Home Screen app the share sheet.
- * Resolves true once the file is handed over, false when the share was cancelled.
+ * Resolves true once the file is handed over, false when it wasn't (cancelled, dismissed, timed out).
  */
 export async function saveFile(file: File, { label, title, keep = false }: SaveOptions): Promise<boolean> {
   if (!iosHomeScreen() || !canShare(file)) {
@@ -106,6 +115,7 @@ export async function saveFile(file: File, { label, title, keep = false }: SaveO
   }
   const r = await share(file, title)
   if (r === 'shared') return true
-  if (r === 'busy' || (r === 'cancelled' && !keep)) return false
+  // another share sheet is open, or the user cancelled: only the only copy gets a second chance
+  if (!keep && (r === 'busy' || r === 'cancelled')) return false
   return askToShare(file, label, title, keep)
 }

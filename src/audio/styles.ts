@@ -1,6 +1,6 @@
 // Accompaniment styles: turn a measure of chords into note and drum events.
 import { bassNote, chordTones, pitchClass, voiceChord, type Chord } from '../lib/chords'
-import { CORPUS_TUNING, compChordNotes, compClass, corpusVoice, harsh, swingVoice, voiceFor, type VoiceMode } from './voicing'
+import { CORPUS_TUNING, compClass, compShapeOk, corpusVoice, swingVoice, voiceFor, type VoiceMode } from './voicing'
 import { CORPUS_PHRASES, CORPUS_PHRASES_FAST } from './compPhrases'
 import type { Drum } from './drums'
 import { COMP_RHYTHMS } from './compRhythms'
@@ -550,20 +550,20 @@ const BANK_BOSSA = parseFigures('bo', CORPUS_BOSSA_RHYTHMS)
 // weights fitted against the recordings; the offline corpus scripts adjust them (and switch the corpus off) to compare
 // v6, checked against the Turing-test scorer (a classifier telling two-bar windows from real pianists' on the same charts; the
 // Jazzbook side goes through the same audio-to-notes transcription blur the recordings did). Lengths, swing and waltz at normal and
-// busy comping: warm is how often a figure hit is held past its recorded length (rising from slowFrom bpm to always 60 bpm below);
+// busy comping: warm is how often a figure hit is held past its recorded length (rising from slowFrom bpm to always 36 bpm below);
 // pushStab how often a push keeps its own short length; ringGap the space (beats) after a hit that always makes it ring.
 // Missed changes: land is how often one is struck square on its beat, skip how often the bass is left to state it, fillLong how
-// often an added hit is long, fillStab how often it keeps that length. Phrases (swing, normal comping): replay is how often a
-// two-bar window replays a whole phrase from compPhrases.ts with matching changes (repClass prices each chord type that differs),
-// repVel scales its recorded dynamics, repMix blends in the running velocity walk, repKeep keeps its recorded lengths, repAnchor
-// pulls its voicings toward the last chord's register, repSkip leaves the changes it skipped to the bass, drift/driftAr move the
-// dynamics slowly from phrase to phrase, repGoal/repDensity steer a replayed phrase to the hit count normal comping would play.
+// often an added hit is long, fillStab how often it keeps that length. Phrases (swing at normal and busy comping): replay is how
+// often a two-bar window replays a whole phrase from compPhrases.ts with matching changes (repClass prices each chord type that
+// differs), repVel scales its recorded dynamics, repMix blends in the running velocity walk, repAnchor pulls its voicings toward
+// the last chord's register, repSkip leaves the changes it skipped to the bass, drift/driftAr move the dynamics slowly from phrase
+// to phrase, repGoal/repDensity steer a phrase to the hit count normal comping would play.
 // velAr/velStep/velMicro/velAcc shape the running velocity walk for everything else.
 export const RHYTHM_TUNING = {
   mismatch: 2.8, spread: 1.3, tilt: 0.11, auto: 0.10, energy: 2.2, head: 0.35, density: 3.0, sparse: 2.6, corpus: true,
   warm: 0.01, slowFrom: 126, land: 0.07, topCap: 77, pushStab: 0.91, ringGap: 4,
   skip: 0.19, fillLong: 0.53, fillStab: 0.51,
-  replay: 0.59, repClass: 1.4, repVel: 0.117, repMix: 0.48, repKeep: 0.76, repAnchor: 0.74, repSkip: 0.32, drift: 0.021, driftAr: 0.55, repGoal: 4, repDensity: 0.55,
+  replay: 0.59, repClass: 1.4, repVel: 0.117, repMix: 0.48, repAnchor: 0.74, repSkip: 0.32, drift: 0.021, driftAr: 0.55, repGoal: 4, repDensity: 0.55,
   velAr: 0.86, velStep: 0.051, velMicro: 0.018, velAcc: 0.15,
 }
 const figureWeights = new Map<string, number[]>()
@@ -572,7 +572,6 @@ let prevBankId = ''
 let prevChgSig = ''
 let compFromCorpus = false
 
-/** the next two-bar figure: one a real pianist played over chords that changed where these do, about as busy as the moment wants */
 // Whole two-bar phrases from the play-along pianists (compPhrases.ts): rhythm, lengths, dynamics and voicings kept together
 type PhraseHit = { slot: number; dc: number; z: number; seg: number; shape: number[] | null; low: number }
 type Phrase = { classes: string[]; hits: PhraseHit[] }
@@ -615,11 +614,8 @@ function muddy(notes: number[]) {
 function replayVoice(ph: PhraseHit & { cls: string }, c: Chord, range: [number, number] | undefined, maxTop: number, prev: number[] | null, same = false, rich = false): number[] | null {
   if (!ph.shape || !ph.cls || ph.cls !== compClass(chordTones(c.quality))) return null
   const bass = c.bass ? (pitchClass(c.bass) - pitchClass(c.root) + 12) % 12 : null
-  const { allowed, required, anyOf } = compChordNotes(c.quality, bass)
-  const pcs = new Set(ph.shape.map((x) => x % 12))
-  // the same limits corpusVoice keeps: every note fits, the written notes (or a guide tone on a plain symbol) sound, no harsh pair
-  if (![...pcs].every((x) => allowed.has(x)) || !required.every((x) => pcs.has(x)) || (anyOf.length && !anyOf.some((x) => pcs.has(x)))) return null
-  if (harsh(ph.shape) || (rich && ph.shape.length < 4)) return null
+  // the same shape rules corpusVoice keeps (every note fits, the chord's identity notes sound, no harsh pair)
+  if (!compShapeOk(c.quality, ph.shape, bass) || (rich && ph.shape.length < 4)) return null
   const root = pitchClass(c.root)
   let base = ph.low - ph.shape[0]
   base += ((root - base) % 12 + 18) % 12 - 6
@@ -633,8 +629,13 @@ function replayVoice(ph: PhraseHit & { cls: string }, c: Chord, range: [number, 
   const a = same ? 1 : RHYTHM_TUNING.repAnchor
   let best: number | null = null
   let bestCost = Infinity
+  const prevTop = prev && prev.length ? prev[prev.length - 1] : null
+  const prevLow = prev && prev.length ? prev[0] : null
+  // no leap of the top or bottom voice: a 5th on a repeated chord, a 6th to a new one (else corpusVoice takes over)
+  const leap = same ? 7 : 9
   for (const b of [base - 12, base, base + 12]) {
     if (b + sh[0] < lo || b + sh[sh.length - 1] > hi || muddy(sh.map((x) => b + x))) continue
+    if (prevTop !== null && (Math.abs(b + sh[sh.length - 1] - prevTop) > leap || Math.abs(b + sh[0] - prevLow!) > leap)) continue
     const cost = (1 - a) * Math.abs(b + sh[0] - ph.low) + (prevMean === null ? 0 : a * Math.abs(b + mean - prevMean))
     if (cost < bestCost) {
       bestCost = cost
@@ -644,6 +645,7 @@ function replayVoice(ph: PhraseHit & { cls: string }, c: Chord, range: [number, 
   return best === null ? null : sh.map((x) => best! + x)
 }
 
+/** the next two-bar figure: one a real pianist played over chords that changed where these do, about as busy as the moment wants */
 function chooseRhythm(energy: number, head: boolean, tempo: number, density: number, changes: number[] | null, mode: CompMode = 'swing', classes: string[] | null = null) {
   const bank = mode === 'ballad' ? BANK_BALLAD
     : mode === 'waltz' ? BANK_WALTZ
@@ -950,18 +952,16 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     const avail = Math.max(.09, end - time - pad)
     // Sustain: pianists mix short stabs with chords held on the pedal so a soloist has a harmonic cushion. In swing and waltz at
     // normal and busy comping a figure hit keeps its recorded length unless it is held warm, which grows likelier as the tempo slows.
-    // Other hits keep the shaping below: ballads and a ballad taken up to swing tempo, sparse comping, bossa (often guitar), hits
-    // with no recorded length (added for a missed change, odd meters), pushes (the next bar counts them as its downbeat), and any
-    // hit before four or more beats of space, counted into the next bar through the running figure.
+    // Pushes keep their own length most of the time (pushStab) and hits added for a missed change some of the time (fillStab).
+    // Other hits keep the shaping below: ballads and a ballad taken up to swing tempo, sparse comping, bossa (often guitar), the
+    // rest of the pushes and added hits, and any hit before four or more beats of space, counted into the next bar.
     const nextIsClose = hits[i + 1] !== undefined && hits[i + 1] - t <= .90
     const nextFigure = compClock > 0 ? Math.min(...compRhythm.map(([slot]) => slot / 2 - compClock).filter((x) => x >= 0)) : Infinity
     const following = hits[i + 1] ?? B + nextFigure
     const stabs = (mode === 'swing' || mode === 'waltz') && !sustain && (!push || rand() < RHYTHM_TUNING.pushStab) && (m.density ?? 0) >= 0
       && (written !== undefined || rand() < RHYTHM_TUNING.fillStab) && compFromCorpus && following - t < RHYTHM_TUNING.ringGap
-    const warm = RHYTHM_TUNING.warm + (1 - RHYTHM_TUNING.warm) * Math.max(0, Math.min(1, (RHYTHM_TUNING.slowFrom - tempo) / 60))
-    // a replayed phrase hit is likelier still to keep its pianist's own length (recorded in context), within the same limits
-    const keepOwn = stabs && phraseAt.has(t) && rand() < RHYTHM_TUNING.repKeep * (1 - warm)
-    if (keepOwn || (stabs && rand() >= warm)) {
+    const warm = RHYTHM_TUNING.warm + (1 - RHYTHM_TUNING.warm) * Math.max(0, Math.min(1, (RHYTHM_TUNING.slowFrom - tempo) / 36))
+    if (stabs && rand() >= warm) {
       // keep the pianist's own length
     } else if (mode === 'ballad') {
       if (avail >= .75) length = Math.max(length, avail * (.80 + rand() * .15))

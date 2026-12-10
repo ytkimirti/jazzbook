@@ -123,7 +123,7 @@ export function voiceFor(c: Chord, prev: number[] | null, mode: VoiceMode, rich 
 }
 
 /** A voice pair a comping pianist avoids: a minor ninth, or the root a half step from a voice. */
-export function harsh(shape: number[]): boolean {
+function harsh(shape: number[]): boolean {
   for (let a = 0; a < shape.length; a++)
     for (let b = a + 1; b < shape.length; b++) {
       const iv = Math.abs(shape[b] - shape[a])
@@ -371,6 +371,42 @@ function domContext(c: Chord, next: Chord | null): string {
   return 'dom_other'
 }
 
+/** whether a voicing (intervals above the root, ascending) is a clean, unmistakable comping shape for this chord symbol */
+export function compShapeOk(q: string, shape: number[], bass: number | null = null): boolean {
+  const t = chordTones(q)
+  const cls = compClass(t)
+  const { allowed, required, anyOf } = compChordNotes(q, bass)
+  const plainDom = cls === 'dom' && t.fifth === 7 && t.tensions.length === 0
+  const plainMin = cls === 'min7' && t.fifth === 7 && t.tensions.length === 0
+  const plainHdim = cls === 'hdim' && t.tensions.length === 0
+  const plainSix = cls === 'six' && t.fifth === 7 && t.tensions.length === 1 && t.tensions[0] === 9
+  const pcs = new Set(shape.map((x) => x % 12))
+  // at least two different notes, strictly ascending, realistic span <= 22, no hollow 2-PC stacks on 3+ notes, no harsh clashes or top-voice m2 rubs
+  if (pcs.size < 2 || harsh(shape) || shape.some((x, i) => i > 0 && x <= shape[i - 1])) return false
+  if (shape[shape.length - 1] - shape[0] > 22) return false
+  if (shape.length >= 3 && (pcs.size < 3 || shape[shape.length - 1] - shape[shape.length - 2] === 1)) return false
+  // preserve unmistakable chord identity on plain symbols while allowing authentic 2-note shells:
+  // - plain dominant: 3+ notes require the tritone (3+b7); 2-note shells must be 3+b7 or root+guide (no bare D-F/B-D#)
+  if (plainDom) {
+    if (shape.length >= 3) {
+      if (!pcs.has(4) || !pcs.has(10)) return false
+    } else if (!((pcs.has(4) && pcs.has(10)) || (pcs.has(0) && (pcs.has(4) || pcs.has(10))))) return false
+  }
+  // - plain minor 7: 3+ notes require b3 (never reads as sus4/C5); forbid bare b3+13 tritone (even octave-doubled)
+  if (plainMin) {
+    if (shape.length >= 3 && !pcs.has(3)) return false
+    if (pcs.size === 2 && pcs.has(3) && pcs.has(9)) return false
+  }
+  // - plain half-dim: 3+ notes require b5 (never reads as plain m7)
+  if (plainHdim && shape.length >= 3 && !pcs.has(6)) return false
+  // - plain major 6: 3+ notes require the major 3rd
+  if (plainSix && shape.length >= 3 && !pcs.has(4)) return false
+  // no natural+altered rub on the same degree on dominant chords (9+b9/#9, 13+b13, 5+b13)
+  if (cls === 'dom' && ((pcs.has(2) && (pcs.has(1) || pcs.has(3))) || (pcs.has(8) && (pcs.has(9) || pcs.has(7))))) return false
+  return [...pcs].every((x) => allowed.has(x)) && required.every((x) => pcs.has(x))
+    && (!anyOf.length || anyOf.some((x) => pcs.has(x)))
+}
+
 const corpusCache = new Map<string, CorpusRow[]>()
 /** the corpus shapes that fit this chord symbol (chordNotes), with a cost for how rarely he played each */
 function corpusShapes(c: Chord, next: Chord | null): CorpusRow[] {
@@ -387,42 +423,13 @@ function corpusShapes(c: Chord, next: Chord | null): CorpusRow[] {
   const key = `${q}|${bucket}|${iiv ? 1 : 0}/${bass ?? ''}`
   const hit = corpusCache.get(key)
   if (hit) return hit
-  const { allowed, required, anyOf } = compChordNotes(q, bass)
-  const plainDom = cls === 'dom' && t.fifth === 7 && t.tensions.length === 0
-  const plainMin = cls === 'min7' && t.fifth === 7 && t.tensions.length === 0
-  const plainHdim = cls === 'hdim' && t.tensions.length === 0
-  const plainSix = cls === 'six' && t.fifth === 7 && t.tensions.length === 1 && t.tensions[0] === 9
   // chord-specific tones permitted as the bass note of an open low shell (< C3): never a tension (#11, 13, #9)
   const stablePcs = new Set<number>([0, t.fifth])
   if (t.third !== null) stablePcs.add(t.third)
   if (t.seventh !== null) stablePcs.add(t.seventh)
   const filterRows = (src: string) => corpusClass(src).filter(({ shape }) => {
-    const pcs = new Set(shape.map((x) => x % 12))
-    // at least two different notes, strictly ascending, realistic span <= 22, no hollow 2-PC stacks on 3+ notes, no harsh clashes or top-voice m2 rubs
-    if (pcs.size < 2 || harsh(shape) || shape.some((x, i) => i > 0 && x <= shape[i - 1])) return false
-    if (shape[shape.length - 1] - shape[0] > 22) return false
-    if (shape.length >= 3 && (pcs.size < 3 || shape[shape.length - 1] - shape[shape.length - 2] === 1)) return false
-    if (iiv && !pcs.has(10)) return false
-    // preserve unmistakable chord identity on plain symbols while allowing authentic 2-note shells:
-    // - plain dominant: 3+ notes require the tritone (3+b7); 2-note shells must be 3+b7 or root+guide (no bare D-F/B-D#)
-    if (plainDom) {
-      if (shape.length >= 3) {
-        if (!pcs.has(4) || !pcs.has(10)) return false
-      } else if (!((pcs.has(4) && pcs.has(10)) || (pcs.has(0) && (pcs.has(4) || pcs.has(10))))) return false
-    }
-    // - plain minor 7: 3+ notes require b3 (never reads as sus4/C5); forbid bare b3+13 tritone (even octave-doubled)
-    if (plainMin) {
-      if (shape.length >= 3 && !pcs.has(3)) return false
-      if (pcs.size === 2 && pcs.has(3) && pcs.has(9)) return false
-    }
-    // - plain half-dim: 3+ notes require b5 (never reads as plain m7)
-    if (plainHdim && shape.length >= 3 && !pcs.has(6)) return false
-    // - plain major 6: 3+ notes require the major 3rd
-    if (plainSix && shape.length >= 3 && !pcs.has(4)) return false
-    // no natural+altered rub on the same degree on dominant chords (9+b9/#9, 13+b13, 5+b13)
-    if (cls === 'dom' && ((pcs.has(2) && (pcs.has(1) || pcs.has(3))) || (pcs.has(8) && (pcs.has(9) || pcs.has(7))))) return false
-    return [...pcs].every((x) => allowed.has(x)) && required.every((x) => pcs.has(x))
-      && (!anyOf.length || anyOf.some((x) => pcs.has(x)))
+    if (iiv && !shape.some((x) => x % 12 === 10)) return false
+    return compShapeOk(q, shape, bass)
   })
   let rows = filterRows(bucket)
   if (rows.length < 10 && bucket !== cls) rows = filterRows(cls)

@@ -1,7 +1,8 @@
 // Playback engine: builds a timeline of events for the whole performance and
 // schedules it with a look-ahead scheduler on the Web Audio clock.
 import { buildMeasures, expandForm, parseMusic, playOrder, resolvedChords, type Measure } from '../lib/chart'
-import { keyRoot, noteName, pitchClass, transposeChord, useSharps, transposeKey, type Chord } from '../lib/chords'
+import { chordTones, keyRoot, noteName, pitchClass, transposeChord, useSharps, transposeKey, type Chord } from '../lib/chords'
+import { compClass } from './voicing'
 import type { Song } from '../lib/ireal'
 import { clickDrum, playDrum, type ClickSound, type Drum } from './drums'
 import { KIT, kitFile } from './kit'
@@ -353,12 +354,16 @@ export function buildPerformance(song: Song, s: PlaySettings, startAt = 0, first
     // where chords start over this bar and the next ones, for the pianist's two-bar figures,
     // plus the first beat strictly past this bar where harmony changes or breaks to N.C.
     const ahead: number[] = []
+    const aheadClasses: string[] = []
     let nextStop: number | undefined
     for (let j = i, off = 0; j < slots.length && off < 12; j++) {
       const am = measures[slots[j].measure]
       for (const c of j === i ? effective : resolvedChords(measures, slots[j].measure)) {
         if (c.cell === -1) continue
-        if (c.chord) ahead.push(off + c.beat)
+        if (c.chord) {
+          ahead.push(off + c.beat)
+          aheadClasses.push(compClass(chordTones(c.chord.quality)))
+        }
         if (nextStop === undefined && off + c.beat > m.beats + 0.01) nextStop = off + c.beat
       }
       off += am.beats
@@ -387,6 +392,7 @@ export function buildPerformance(song: Song, s: PlaySettings, startAt = 0, first
       style,
       {
         ahead,
+        aheadClasses,
         nextStop,
         chordsRange,
         chords: effective,

@@ -548,10 +548,10 @@ const BANK_BOSSA = parseFigures('bo', CORPUS_BOSSA_RHYTHMS)
 // v5: checked against the Turing-test scorer (a classifier trying to tell these bars from real pianists' on the same charts,
 // with pedal-aware note lengths). warm: how often a figure hit is held past the pianist's own length, rising to always at slow
 // tempos (below slowFrom); calm: how far normal comping sits below the pianists' density; land: how often a change the figure
-// missed is struck square on its beat rather than pushed or answered; center/centerVar/arch/topCap/maxTop: register and its drift
+// missed is struck square on its beat rather than pushed or answered
 export const RHYTHM_TUNING = {
   mismatch: 2.8, spread: 1.3, tilt: 0.11, auto: 0.10, energy: 2.2, head: 0.35, density: 2.6, sparse: 3.2, corpus: true,
-  warm: 0.18, slowFrom: 130, calm: 0.82, land: 0.05, center: 60.7, centerVar: 5.7, arch: 1.65, topCap: 77, maxTop: 77.5,
+  warm: 0.18, slowFrom: 130, calm: 0.82, land: 0.05,
 }
 const figureWeights = new Map<string, number[]>()
 let prevFigHits = -1
@@ -673,7 +673,7 @@ function resetSwingPhrase() {
 }
 
 /** Two-bar figures from real pianists, with pushes and landings added where a change would go unheard. */
-function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompMode = 'swing') {
+function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompMode = 'swing', sustain = false) {
   if (m.long) return
   const B = m.beats
   const straight = mode === 'bossa'
@@ -765,13 +765,13 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
   // Smooth 8-bar phrase arch: gentle contour in the warm comping zone instead of abrupt 4-bar register jumps
   const barIn8 = m.barInPhrase % 8
   if (m.first || barIn8 === 0) {
-    compPhraseBase = RHYTHM_TUNING.center - (mode === 'ballad' ? 2 : 0) + (rand() + rand() - 1) * RHYTHM_TUNING.centerVar + (m.role === 'head' ? 1 : 0)
-    compPhraseDir = (rand() < .7 ? 1 : -1) * (1.5 + rand() * 2.5) * RHYTHM_TUNING.arch
+    compPhraseBase = (mode === 'ballad' ? 56.5 : 58.5) + (rand() + rand() - 1) * 3.0 + (m.role === 'head' ? 1 : 0)
+    compPhraseDir = (rand() < .7 ? 1 : -1) * (1.5 + rand() * 2.5)
   }
   const arch = Math.sin((barIn8 / 7) * Math.PI)
   const targetCenter = compPhraseBase + arch * compPhraseDir
   compCenter = compCenter * .55 + targetCenter * .45
-  compTop = Math.min(RHYTHM_TUNING.topCap - (mode === 'ballad' ? 3 : 0), compCenter + 8)
+  compTop = Math.min(mode === 'ballad' ? 71 : 74, compCenter + 8)
   compTie = false
   compTieUntil = 0
   compAnticipation = ''
@@ -818,10 +818,10 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     const pad = mode === 'ballad' ? .025 : .042
     const avail = Math.max(.09, end - time - pad)
     // Sustain: pianists mix short stabs with chords held on the pedal so a soloist has a harmonic cushion. A figure hit keeps
-    // the pianist's own (pedal-aware) length unless it is held warm; at slow tempos a stab leaves too long a hole, so more are held.
-    // Hits with no recorded length (added for a missed change, odd meters) are always shaped here.
+    // its recorded length unless it is held warm; at slow tempos (and in a ballad taken up to swing tempo) a stab leaves too long
+    // a hole, so more are held. Hits with no recorded length (added for a missed change, odd meters) are always shaped here.
     const nextIsClose = hits[i + 1] !== undefined && hits[i + 1] - t <= .90
-    const warm = RHYTHM_TUNING.warm + (1 - RHYTHM_TUNING.warm) * Math.max(0, Math.min(1, (RHYTHM_TUNING.slowFrom - tempo) / 60))
+    const warm = sustain ? 1 : RHYTHM_TUNING.warm + (1 - RHYTHM_TUNING.warm) * Math.max(0, Math.min(1, (RHYTHM_TUNING.slowFrom - tempo) / 60))
     if (mode !== 'ballad' && written !== undefined && compFromCorpus && rand() >= warm) {
       // keep the pianist's own length
     } else if (mode === 'ballad') {
@@ -858,7 +858,7 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
         : mode === 'waltz' ? (gapSinceLast <= 1.6 ? .28 : .10)
           : mode === 'ballad' ? (gapSinceLast <= 1.6 ? .16 : .05)
             : (gapSinceLast <= 1.1 ? .32 : gapSinceLast <= 2.2 ? .14 : .04)
-    const maxTop = RHYTHM_TUNING.maxTop - (mode === 'ballad' ? 4 : 0)
+    const maxTop = mode === 'ballad' ? 73 : 77
     const holdShape = same && prevVoicing && prevVoicing[prevVoicing.length - 1] <= maxTop && rand() < holdProb * (RHYTHM_TUNING.corpus ? CORPUS_TUNING.hold : 1)
     sameHoldStreak = holdShape ? sameHoldStreak + 1 : 0
     const voiceCtx = { prevChord: compPrevChord, sameGap: gapSinceLast, maxTop }
@@ -999,7 +999,7 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number): {
           const ch = changes(m)
           comp(m, notes, ch.length > 1 ? ch.map((b) => [b, 1.8] as [number, number]) : [[0, B - 0.1, 0.5], [s8(2), 1.2, 0.35]])
         }
-      } else swingComp(m, notes, tempo, 'swing')
+      } else swingComp(m, notes, tempo, 'swing', style.family === 'balladSwing')
       // drums (restrained jazz trio pocket matched to real play-along recordings)
       if (brushes) {
         for (let b = 0; b < B; b++) {

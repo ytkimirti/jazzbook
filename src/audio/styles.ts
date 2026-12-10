@@ -817,14 +817,16 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     }
     const pad = mode === 'ballad' ? .025 : .042
     const avail = Math.max(.09, end - time - pad)
-    // Sustain: pianists mix short stabs with chords held on the pedal so a soloist has a harmonic cushion. In swing and waltz a
-    // figure hit keeps its recorded length unless it is held warm. Everything else is always held: slow tempos and a ballad taken
-    // up to swing tempo (a stab leaves too long a hole), sparse comping (few hits, so each one rings), bossa (often guitar), and
-    // hits with no recorded length (added for a missed change, odd meters).
+    // Sustain: pianists mix short stabs with chords held on the pedal so a soloist has a harmonic cushion. In swing and waltz at
+    // normal and busy comping a figure hit keeps its recorded length unless it is held warm, which grows likelier as the tempo slows.
+    // Other hits keep the shaping below: ballads and a ballad taken up to swing tempo, sparse comping, bossa (often guitar), hits
+    // with no recorded length (added for a missed change, odd meters), pushes (the next bar counts them as its downbeat), and any
+    // hit before four or more beats of space, counted into the next bar through the running figure.
     const nextIsClose = hits[i + 1] !== undefined && hits[i + 1] - t <= .90
-    // a stab before four or more beats of space would leave a hole: those ring
-    const stabs = (mode === 'swing' || mode === 'waltz') && !sustain && (m.density ?? 0) >= 0 && written !== undefined && compFromCorpus
-      && (hits[i + 1] ?? B) - t < 4
+    const nextFigure = compClock > 0 ? Math.min(...compRhythm.map(([slot]) => slot / 2 - compClock).filter((x) => x >= 0)) : Infinity
+    const following = hits[i + 1] ?? B + nextFigure
+    const stabs = (mode === 'swing' || mode === 'waltz') && !sustain && !push && (m.density ?? 0) >= 0 && written !== undefined && compFromCorpus
+      && following - t < 4
     const warm = RHYTHM_TUNING.warm + (1 - RHYTHM_TUNING.warm) * Math.max(0, Math.min(1, (RHYTHM_TUNING.slowFrom - tempo) / 60))
     if (stabs && rand() >= warm) {
       // keep the pianist's own length

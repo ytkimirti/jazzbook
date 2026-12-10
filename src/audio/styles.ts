@@ -545,12 +545,13 @@ const BANK_BALLAD = parseFigures('ba', CORPUS_BALLAD_RHYTHMS)
 const BANK_WALTZ = parseFigures('wz', CORPUS_WALTZ_RHYTHMS)
 const BANK_BOSSA = parseFigures('bo', CORPUS_BOSSA_RHYTHMS)
 // weights fitted against the recordings; the offline corpus scripts adjust them (and switch the corpus off) to compare
-// v5: fitted against the Turing-test scorer (a classifier trying to tell these bars from real pianists' on the same charts), with caps on audible leaps.
-// warm: how often a hit is held past the pianist's own length (real players mix short stabs with held chords); calm: how far normal
-// comping sits below the pianists' density; center/centerVar/arch/topCap/maxTop: the register and how much it wanders over 8 bars
+// v5: checked against the Turing-test scorer (a classifier trying to tell these bars from real pianists' on the same charts,
+// with pedal-aware note lengths). warm: how often a figure hit is held past the pianist's own length, rising to always at slow
+// tempos (below slowFrom); calm: how far normal comping sits below the pianists' density; land: how often a change the figure
+// missed is struck square on its beat rather than pushed or answered; center/centerVar/arch/topCap/maxTop: register and its drift
 export const RHYTHM_TUNING = {
-  mismatch: 2.14, spread: 1.3, tilt: 0.18, auto: 0.10, energy: 2.2, head: 0.35, density: 2.6, sparse: 3.2, corpus: true,
-  calm: 0.82, warm: 0.18, center: 60.7, centerVar: 5.7, arch: 1.65, topCap: 77, maxTop: 77.5, slotVel: 0.39, accent: 0.82, land: 0.05,
+  mismatch: 2.8, spread: 1.3, tilt: 0.11, auto: 0.10, energy: 2.2, head: 0.35, density: 2.6, sparse: 3.2, corpus: true,
+  warm: 0.18, slowFrom: 130, calm: 0.82, land: 0.05, center: 60.7, centerVar: 5.7, arch: 1.65, topCap: 77, maxTop: 77.5,
 }
 const figureWeights = new Map<string, number[]>()
 let prevFigHits = -1
@@ -816,10 +817,12 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     }
     const pad = mode === 'ballad' ? .025 : .042
     const avail = Math.max(.09, end - time - pad)
-    // Acoustic sustain pedal behavior: MIDI transcriptions capture key-release, whereas real accompanists
-    // hold chords warmly with the pedal whenever space opens ahead so a soloist has a harmonic cushion to play over.
+    // Sustain: pianists mix short stabs with chords held on the pedal so a soloist has a harmonic cushion. A figure hit keeps
+    // the pianist's own (pedal-aware) length unless it is held warm; at slow tempos a stab leaves too long a hole, so more are held.
+    // Hits with no recorded length (added for a missed change, odd meters) are always shaped here.
     const nextIsClose = hits[i + 1] !== undefined && hits[i + 1] - t <= .90
-    if (mode !== 'ballad' && rand() >= RHYTHM_TUNING.warm) {
+    const warm = RHYTHM_TUNING.warm + (1 - RHYTHM_TUNING.warm) * Math.max(0, Math.min(1, (RHYTHM_TUNING.slowFrom - tempo) / 60))
+    if (mode !== 'ballad' && written !== undefined && compFromCorpus && rand() >= warm) {
       // keep the pianist's own length
     } else if (mode === 'ballad') {
       if (avail >= .75) length = Math.max(length, avail * (.80 + rand() * .15))
@@ -875,10 +878,10 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     const isShortPickup = d < .40 && nextHitGap <= 1.05 && !push
     const arrivalBoost = prevWasPickup && gapSinceLast <= 1.5 ? .038 : 0
     prevWasPickup = isShortPickup
-    const accentBoost = (((m.first && t < .1) || push ? .034 : 0) + arrivalBoost - (isShortPickup ? .026 : 0)) * RHYTHM_TUNING.accent
+    const accentBoost = ((m.first && t < .1) || push ? .034 : 0) + arrivalBoost - (isShortPickup ? .026 : 0)
     compVel = Math.max(-.08, Math.min(.09, compVel * .70 + (rand() + rand() - 1) * .042))
     const slotIdx = (Math.floor(t) * 2 + (up ? 1 : 0)) & 7
-    const slotVel = compFromCorpus && mode === 'swing' ? CORPUS_SLOT_VEL[slotIdx] * RHYTHM_TUNING.slotVel : (up ? .012 : 0)
+    const slotVel = compFromCorpus && mode === 'swing' ? CORPUS_SLOT_VEL[slotIdx] * .85 : (up ? .012 : 0)
     const velBase = mode === 'ballad' ? .37 : mode === 'bossa' ? .42 : .42
     const phraseArchVel = arch * .026
     const micro = (rand() - .5) * .032

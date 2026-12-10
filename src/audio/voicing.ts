@@ -123,7 +123,7 @@ export function voiceFor(c: Chord, prev: number[] | null, mode: VoiceMode, rich 
 }
 
 /** A voice pair a comping pianist avoids: a minor ninth, or the root a half step from a voice. */
-function harsh(shape: number[]): boolean {
+export function harsh(shape: number[]): boolean {
   for (let a = 0; a < shape.length; a++)
     for (let b = a + 1; b < shape.length; b++) {
       const iv = Math.abs(shape[b] - shape[a])

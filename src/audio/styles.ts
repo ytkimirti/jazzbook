@@ -1,6 +1,6 @@
 // Accompaniment styles: turn a measure of chords into note and drum events.
 import { bassNote, chordTones, pitchClass, voiceChord, type Chord } from '../lib/chords'
-import { CORPUS_TUNING, compChordNotes, compClass, corpusVoice, swingVoice, voiceFor, type VoiceMode } from './voicing'
+import { CORPUS_TUNING, compChordNotes, compClass, corpusVoice, harsh, swingVoice, voiceFor, type VoiceMode } from './voicing'
 import { CORPUS_PHRASES, CORPUS_PHRASES_FAST } from './compPhrases'
 import type { Drum } from './drums'
 import { COMP_RHYTHMS } from './compRhythms'
@@ -601,12 +601,25 @@ const PHRASE_CLASS: Record<string, string> = { M: 'maj7', 6: 'six', D: 'dom', A:
 let compPhrase: Phrase | null = null
 let compDrift = 0
 
+/** a close interval low in the keyboard: a 2nd or 3rd below F3, a 4th below C3, a tritone below A2 */
+function muddy(notes: number[]) {
+  for (let i = 1; i < notes.length; i++) {
+    const lo = notes[i - 1]
+    const gap = notes[i] - lo
+    if ((lo < 53 && gap <= 3) || (lo < 48 && gap <= 5) || (lo < 45 && gap <= 6)) return true
+  }
+  return false
+}
+
 /** a phrase hit's own voicing moved onto this chord, when it voiced the same chord type and every note still fits */
-function replayVoice(ph: PhraseHit & { cls: string }, c: Chord, range: [number, number] | undefined, maxTop: number, prev: number[] | null, same = false): number[] | null {
+function replayVoice(ph: PhraseHit & { cls: string }, c: Chord, range: [number, number] | undefined, maxTop: number, prev: number[] | null, same = false, rich = false): number[] | null {
   if (!ph.shape || !ph.cls || ph.cls !== compClass(chordTones(c.quality))) return null
   const bass = c.bass ? (pitchClass(c.bass) - pitchClass(c.root) + 12) % 12 : null
-  const { allowed } = compChordNotes(c.quality, bass)
-  if (!ph.shape.every((x) => allowed.has(x % 12))) return null
+  const { allowed, required, anyOf } = compChordNotes(c.quality, bass)
+  const pcs = new Set(ph.shape.map((x) => x % 12))
+  // the same limits corpusVoice keeps: every note fits, the written notes (or a guide tone on a plain symbol) sound, no harsh pair
+  if (![...pcs].every((x) => allowed.has(x)) || !required.every((x) => pcs.has(x)) || (anyOf.length && !anyOf.some((x) => pcs.has(x)))) return null
+  if (harsh(ph.shape) || (rich && ph.shape.length < 4)) return null
   const root = pitchClass(c.root)
   let base = ph.low - ph.shape[0]
   base += ((root - base) % 12 + 18) % 12 - 6
@@ -621,7 +634,7 @@ function replayVoice(ph: PhraseHit & { cls: string }, c: Chord, range: [number, 
   let best: number | null = null
   let bestCost = Infinity
   for (const b of [base - 12, base, base + 12]) {
-    if (b + sh[0] < lo || b + sh[sh.length - 1] > hi) continue
+    if (b + sh[0] < lo || b + sh[sh.length - 1] > hi || muddy(sh.map((x) => b + x))) continue
     const cost = (1 - a) * Math.abs(b + sh[0] - ph.low) + (prevMean === null ? 0 : a * Math.abs(b + mean - prevMean))
     if (cost < bestCost) {
       bestCost = cost
@@ -700,8 +713,8 @@ function chooseRhythm(energy: number, head: boolean, tempo: number, density: num
     const target = Math.max(1.0, baseMean + (energy - .55) * RHYTHM_TUNING.energy - (head ? RHYTHM_TUNING.head : 0) - (mode === 'swing' ? fastTempoPenalty : 0)
       + density * (density < 0 ? RHYTHM_TUNING.sparse : RHYTHM_TUNING.density))
     const spread = RHYTHM_TUNING.spread
-    if (mode === 'swing' && classes && RHYTHM_TUNING.replay > 0 && rand() < RHYTHM_TUNING.replay) {
-      // sparse and busy comping replay the pianists' sparser or busier phrases
+    if (density > 0 && mode === 'swing' && classes && RHYTHM_TUNING.replay > 0 && rand() < RHYTHM_TUNING.replay) {
+      // busy comping replays the pianists' busier phrases (sparse keeps the calmer figures)
       const list = phraseBank(bank === BANK_FAST).get(chgSig)
       if (list && list.length) {
         const w = list.map((p) => {
@@ -946,8 +959,8 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     const stabs = (mode === 'swing' || mode === 'waltz') && !sustain && (!push || rand() < RHYTHM_TUNING.pushStab) && (m.density ?? 0) >= 0
       && (written !== undefined || rand() < RHYTHM_TUNING.fillStab) && compFromCorpus && following - t < RHYTHM_TUNING.ringGap
     const warm = RHYTHM_TUNING.warm + (1 - RHYTHM_TUNING.warm) * Math.max(0, Math.min(1, (RHYTHM_TUNING.slowFrom - tempo) / 60))
-    // a replayed phrase hit keeps its pianist's own length (CORPUS_PHRASES recorded it in context)
-    const keepOwn = phraseAt.has(t) && written !== undefined && rand() < RHYTHM_TUNING.repKeep
+    // a replayed phrase hit is likelier still to keep its pianist's own length (recorded in context), within the same limits
+    const keepOwn = stabs && phraseAt.has(t) && rand() < RHYTHM_TUNING.repKeep * (1 - warm)
     if (keepOwn || (stabs && rand() >= warm)) {
       // keep the pianist's own length
     } else if (mode === 'ballad') {
@@ -990,7 +1003,7 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     const voiceCtx = { prevChord: compPrevChord, sameGap: gapSinceLast, maxTop }
     const fallbackRange: [number, number] = [m.chordsRange ? m.chordsRange[0] : 40, Math.min(m.chordsRange ? m.chordsRange[1] : 85, maxTop)]
     const ph = phraseAt.get(t)
-    const replayed = ph ? replayVoice(ph, c, m.chordsRange, maxTop, prevVoicing, same) : null
+    const replayed = ph && !holdShape ? replayVoice(ph, c, m.chordsRange, maxTop, prevVoicing, same, m.rich) : null
     const notes = replayed ?? (holdShape ? prevVoicing! : (RHYTHM_TUNING.corpus ? corpusVoice(c, prevVoicing, center, same, rand, m.rich, nextChord, m.chordsRange, voiceCtx) : null) ?? swingVoice(c, prevVoicing, size, top, spread, same, rand, fallbackRange))
     prevVoicing = notes
     prevVoiced = k
@@ -1013,7 +1026,7 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     const velBase = mode === 'ballad' ? .37 : mode === 'bossa' ? .42 : .42
     const phraseArchVel = arch * .026
     const micro = (rand() - .5) * RHYTHM_TUNING.velMicro
-    const v = Math.max(.08, Math.min(.95, velBase + (ph ? RHYTHM_TUNING.repVel * ph.z + RHYTHM_TUNING.repMix * compVel + compDrift : compVel + phraseArchVel + RHYTHM_TUNING.velAcc * (accentBoost + slotVel)) + micro - (notes.length > 4 ? .016 : 0)))
+    const v = Math.max(ph ? .2 : .08, Math.min(.95, velBase + (ph ? RHYTHM_TUNING.repVel * ph.z + RHYTHM_TUNING.repMix * compVel + compDrift : compVel + phraseArchVel + RHYTHM_TUNING.velAcc * (accentBoost + slotVel)) + micro - (notes.length > 4 ? .016 : 0)))
     out.push({ t: time, d, notes, v, track: 'chords' })
   }
   const last = m.chords.at(-1)?.chord

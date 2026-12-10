@@ -611,11 +611,27 @@ function muddy(notes: number[]) {
 }
 
 /** a phrase hit's own voicing moved onto this chord, when it voiced the same chord type and every note still fits */
-function replayVoice(ph: PhraseHit & { cls: string }, c: Chord, range: [number, number] | undefined, maxTop: number, prev: number[] | null, same = false, rich = false): number[] | null {
+function replayVoice(ph: PhraseHit & { cls: string }, c: Chord, range: [number, number] | undefined, maxTop: number, prev: number[] | null, same = false, rich = false, next: Chord | null = null): number[] | null {
   if (!ph.shape || !ph.cls || ph.cls !== compClass(chordTones(c.quality))) return null
   const bass = c.bass ? (pitchClass(c.bass) - pitchClass(c.root) + 12) % 12 : null
   // the same shape rules corpusVoice keeps (every note fits, the chord's identity notes sound, no harsh pair)
   if (!compShapeOk(c.quality, ph.shape, bass) || (rich && ph.shape.length < 4)) return null
+  const t = chordTones(c.quality)
+  const pcs = new Set(ph.shape.map((x) => x % 12))
+  // a ii-7 going up a 4th to its V7 keeps the b7 for the 7 -> 3 line, as corpusVoice does
+  if (ph.cls === 'min7' && t.fifth === 7 && t.tensions.length === 0 && next && next.root !== 'W' && !pcs.has(10)
+    && (pitchClass(next.root) - pitchClass(c.root) + 12) % 12 === 5 && ['dom', 'alt'].includes(compClass(chordTones(next.quality)))) return null
+  // on a repeated dominant the 9th and 13th keep their colour (natural or altered)
+  if (same && prev && (ph.cls === 'dom' || ph.cls === 'alt')) {
+    const r = pitchClass(c.root)
+    const was = new Set(prev.map((x) => ((x - r) % 12 + 12) % 12))
+    const flip = (nat: number, alt: number[]) => (was.has(nat) && !alt.some((x) => was.has(x)) && alt.some((x) => pcs.has(x)) && !pcs.has(nat))
+      || (alt.some((x) => was.has(x)) && !was.has(nat) && pcs.has(nat) && !alt.some((x) => pcs.has(x)))
+    if (flip(2, [1, 3]) || flip(9, [8])) return null
+  }
+  // a bottom note below C3 is a chord tone (the slash bass when one is written)
+  const stable = [0, t.third, t.fifth, t.seventh].filter((x): x is number => x !== null)
+  const lowOk = (x: number) => (bass !== null ? x % 12 === bass : stable.includes(x % 12))
   const root = pitchClass(c.root)
   let base = ph.low - ph.shape[0]
   base += ((root - base) % 12 + 18) % 12 - 6
@@ -634,7 +650,7 @@ function replayVoice(ph: PhraseHit & { cls: string }, c: Chord, range: [number, 
   // no leap of the top or bottom voice: a 5th on a repeated chord, a 6th to a new one (else corpusVoice takes over)
   const leap = same ? 7 : 9
   for (const b of [base - 12, base, base + 12]) {
-    if (b + sh[0] < lo || b + sh[sh.length - 1] > hi || muddy(sh.map((x) => b + x))) continue
+    if (b + sh[0] < lo || b + sh[sh.length - 1] > hi || muddy(sh.map((x) => b + x)) || (b + sh[0] < 48 && !lowOk(sh[0]))) continue
     if (prevTop !== null && (Math.abs(b + sh[sh.length - 1] - prevTop) > leap || Math.abs(b + sh[0] - prevLow!) > leap)) continue
     const cost = (1 - a) * Math.abs(b + sh[0] - ph.low) + (prevMean === null ? 0 : a * Math.abs(b + mean - prevMean))
     if (cost < bestCost) {
@@ -868,8 +884,10 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     if (figures && phraseBar && c.beat === 0 && m.bass !== false && !m.first && !m.final && compEmpty === 0 && rand() < RHYTHM_TUNING.repSkip) continue
     // when the bass is playing and a corpus figure intentionally lays out for a single-chord bar, let it breathe (never two empty bars in a row, and not in slow ballads where one bar is 4 seconds)
     if (figures && compFromCorpus && mode !== 'ballad' && c.beat === 0 && chords.length === 1 && m.bass !== false && !m.first && !m.final && compEmpty === 0) continue
-    // sparse comping lets the bass state some changes alone, when there is a bass (never two empty bars in a row, and not in slow ballads)
-    if (figures && mode !== 'ballad' && m.bass !== false && !m.first && compEmpty === 0 && ((m.density ?? 0) < 0 ? rand() < .5 : c.beat === 0 && rand() < RHYTHM_TUNING.skip)) continue
+    // sparse comping lets the bass state some changes alone, when there is a bass (never two empty bars in a row, and not in slow
+    // ballads); in swing at normal and busy comping, so does a missed change on a downbeat now and then (skip)
+    if (figures && mode !== 'ballad' && m.bass !== false && !m.first && compEmpty === 0
+      && ((m.density ?? 0) < 0 ? rand() < .5 : mode === 'swing' && !m.final && c.beat === 0 && rand() < RHYTHM_TUNING.skip)) continue
     // a change the figure missed: push it, answer just after it, or land on it (never clashing with a tied chord from the previous bar)
     const tiedAt = (x: number) => compTie && x < compTieUntil + .02
     const push = c.beat >= 1 ? eighthAt(c.beat - 1) : -1
@@ -956,7 +974,7 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     // Other hits keep the shaping below: ballads and a ballad taken up to swing tempo, sparse comping, bossa (often guitar), the
     // rest of the pushes and added hits, and any hit before four or more beats of space, counted into the next bar.
     const nextIsClose = hits[i + 1] !== undefined && hits[i + 1] - t <= .90
-    const nextFigure = compClock > 0 ? Math.min(...compRhythm.map(([slot]) => slot / 2 - compClock).filter((x) => x >= 0)) : Infinity
+    const nextFigure = compClock > 0 ? Math.min(...compRhythm.map(([slot]) => slot / 2 - compClock).filter((x) => x >= 0).map((p) => (p % 1 ? eighthAt(Math.floor(p)) : p))) : Infinity
     const following = hits[i + 1] ?? B + nextFigure
     const stabs = (mode === 'swing' || mode === 'waltz') && !sustain && (!push || rand() < RHYTHM_TUNING.pushStab) && (m.density ?? 0) >= 0
       && (written !== undefined || rand() < RHYTHM_TUNING.fillStab) && compFromCorpus && following - t < RHYTHM_TUNING.ringGap
@@ -1003,7 +1021,7 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     const voiceCtx = { prevChord: compPrevChord, sameGap: gapSinceLast, maxTop }
     const fallbackRange: [number, number] = [m.chordsRange ? m.chordsRange[0] : 40, Math.min(m.chordsRange ? m.chordsRange[1] : 85, maxTop)]
     const ph = phraseAt.get(t)
-    const replayed = ph && !holdShape ? replayVoice(ph, c, m.chordsRange, maxTop, prevVoicing, same, m.rich) : null
+    const replayed = ph && !holdShape ? replayVoice(ph, c, m.chordsRange, maxTop, prevVoicing, same, m.rich, nextChord) : null
     const notes = replayed ?? (holdShape ? prevVoicing! : (RHYTHM_TUNING.corpus ? corpusVoice(c, prevVoicing, center, same, rand, m.rich, nextChord, m.chordsRange, voiceCtx) : null) ?? swingVoice(c, prevVoicing, size, top, spread, same, rand, fallbackRange))
     prevVoicing = notes
     prevVoiced = k

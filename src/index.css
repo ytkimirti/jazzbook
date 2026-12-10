@@ -4006,3 +4006,24 @@ button.set-row:active {
     --player-w: 360px;
   }
 }
+
+/* chart PDF made on the device (src/lib/chartPdf.ts): the printout's size and look */
+.pdf-sheet {
+  --paper: #fff;
+  --ink: #000;
+}
+.pdf-sheet .chart.chart {
+  --cell: calc(7.2in / 17.5);
+  width: calc(var(--cell) * 17.5);
+  max-width: none;
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.pdf-sheet .chart-key {
+  display: block;
+  grid-column: 2;
+  grid-row: 2;
+  text-align: center;
+  font-size: calc(var(--cell) * 0.36);
+}

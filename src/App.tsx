@@ -16,6 +16,7 @@ import { filterSongs, SongList, SONGS_MIME, sortSongs, type SelectMods } from '.
 import { deleteSongTakes, RecordLayer, songTakeCount, useRecordSetupOpen } from './components/Record'
 import { buildMeasures, parseMusic, resolvedChords } from './lib/chart'
 import { TRANSPOSING, chordLabel, displayChord, instrumentShift, prettyNote, transposeKey, type Chord, type Instrument } from './lib/chords'
+import { chartPdf, sharesPdf } from './lib/chartPdf'
 import { encodeLink, findLinks, newId, parseLink, parseLinks, type ParsedLink, type Song } from './lib/ireal'
 import { useAccount } from './sync/account'
 import {
@@ -102,6 +103,10 @@ interface Menu {
 interface Toast {
   text: string
   undo?: () => void
+  /** a button other than Undo, such as Share */
+  action?: { label: string; run: () => void }
+  /** stays up until replaced: work in progress */
+  busy?: boolean
 }
 
 // the built-in lists before the curated ones, by their old ids bp0, bp1…, and the list that replaces each
@@ -177,8 +182,8 @@ export default function App() {
   }, [prefs.theme])
 
   useEffect(() => {
-    if (toast) {
-      const t = setTimeout(() => setToastState(null), toast.undo ? 5000 : 2500)
+    if (toast && !toast.busy) {
+      const t = setTimeout(() => setToastState(null), toast.action ? 15000 : toast.undo ? 5000 : 2500)
       return () => clearTimeout(t)
     }
   }, [toast])
@@ -562,6 +567,33 @@ export default function App() {
     window.open(url, '_blank', 'noopener,noreferrer')
   }
 
+  /** Home Screen apps on iPhone and iPad ignore print, so there the chart goes to the share sheet as a PDF */
+  const printChart = async (s: Song) => {
+    if (!sharesPdf()) return window.print()
+    setToastState({ text: 'Making the PDF…', busy: true })
+    let file: File
+    try {
+      file = await chartPdf(
+        <ChartView song={s} transpose={shownTranspose} notation={prefs.notation} showAlt={prefs.showAlt} spelling={prefs.spelling} names={prefs.chordNames} activeCell={null} activeMeasure={null} styleLabel={styleLabel} />,
+        s.title,
+      )
+    } catch {
+      setToast('Could not make the PDF')
+      return
+    }
+    const share = () =>
+      navigator.share({ files: [file], title: s.title }).then(
+        () => setToastState(null),
+        (e: { name?: string }) => {
+          // the tap that asked has expired while the PDF was made: one more tap shares it
+          if (e?.name === 'NotAllowedError') setToastState({ text: 'PDF ready', action: { label: 'Share', run: share } })
+          else if (e?.name !== 'AbortError') setToast('Could not share the PDF')
+          else setToastState(null)
+        },
+      )
+    share()
+  }
+
   /** actions on one song, in groups; the song toolbar has its own buttons for the first group */
   const songItems = (s: Song, x: number, y: number, toolbar = false): Menu['items'] => {
     const items: Menu['items'] = []
@@ -593,7 +625,7 @@ export default function App() {
             setToast('Link copied')
           },
         },
-        { label: 'Print / PDF', action: () => window.print() },
+        { label: 'Print / PDF', action: () => printChart(s) },
       )
     items.push({ label: 'Report a Wrong Chord', action: () => reportChord(s) })
     if (user.trash[s.id]) {
@@ -1381,6 +1413,16 @@ export default function App() {
               }}
             >
               Undo
+            </button>
+          )}
+          {toast.action && (
+            <button
+              onClick={() => {
+                toast.action!.run()
+                setToastState(null)
+              }}
+            >
+              {toast.action.label}
             </button>
           )}
         </div>

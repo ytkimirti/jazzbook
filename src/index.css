@@ -2782,25 +2782,95 @@ input.range::-moz-range-thumb {
 }
 
 /* ---------- print ---------- */
-/* chart PDF made on the device (src/lib/chartPdf.ts) gets the printout's size and look */
-.pdf-sheet {
+/* ---------- printed pages (src/components/PrintPages.tsx): preview, browser print and PDF ---------- */
+.print-pages {
+  display: flex;
+  flex-direction: column;
+}
+.print-page {
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: #fff;
+  color: #000;
   --paper: #fff;
   --ink: #000;
 }
-.pdf-sheet .chart-key {
+.print-page .chart.chart {
+  --cell: var(--page-cell);
+  /* bars always span the page; a chart shrunk to fit gets smaller chords and rows, not narrower bars */
+  width: var(--page-w);
+  max-width: none;
+  margin: 0 auto;
+  border-radius: 0;
+  box-shadow: none;
+}
+.print-page .chart-key {
   display: block;
   grid-column: 2;
   grid-row: 2;
   text-align: center;
   font-size: calc(var(--cell) * 0.36);
 }
-.pdf-sheet .chart.chart {
-  --cell: calc(7.2in / 17.5);
-  width: calc(var(--cell) * 17.5);
-  max-width: none;
+.print-foot {
+  position: absolute;
+  left: 40px;
+  right: 40px;
+  bottom: 24px;
+  display: flex;
+  justify-content: space-between;
+  font: 11px 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  color: #555;
+}
+.print-root {
+  display: none;
+}
+.print-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.print-opts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 8px 14px;
+}
+.print-opts .seg-group button {
+  padding: 5px 8px;
+}
+.print-sheet .muted {
   margin: 0;
-  border-radius: 0;
-  box-shadow: none;
+}
+.print-actions {
+  display: flex;
+  gap: 8px;
+}
+.print-actions .btn {
+  flex: 1;
+}
+.print-preview {
+  flex: none;
+  overflow: hidden;
+}
+.print-preview .print-page {
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12), 0 2px 10px rgba(0, 0, 0, 0.25);
+}
+@media print {
+  /* a chart's own pages print instead of the app (the live chart below is the fallback) */
+  body:has(> .print-root) > :not(.print-root) {
+    display: none !important;
+  }
+  .print-root {
+    display: block;
+  }
+  .print-root .print-page {
+    break-after: page;
+  }
+  .print-root .print-page:last-child {
+    break-after: auto;
+  }
 }
 @media print {
   :root {

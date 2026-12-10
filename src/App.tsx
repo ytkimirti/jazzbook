@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { DEFAULT_SETTINGS, formOrder, player, type PlaySettings } from './audio/engine'
 import { resolveStyle } from './audio/engine'
@@ -11,13 +12,14 @@ import { PlayerPanel, Transport, usePlayerState } from './components/PlayerPanel
 import { LiveVoicing, SectionCue } from './components/PracticeDisplay'
 import { useLayout, useOnScreen, usePaneWidth } from './components/layout'
 import { PlaylistMenu, SUGGESTED_PLAYLIST } from './components/PlaylistMenu'
+import { PrintRoot, type PrintChart } from './components/PrintPages'
+import { PrintSheet } from './components/PrintSheet'
 import { SongPicker } from './components/SongPicker'
 import { filterSongs, SongList, SONGS_MIME, sortSongs, type SelectMods } from './components/SongList'
 import { deleteSongTakes, RecordLayer, songTakeCount, useRecordSetupOpen } from './components/Record'
 import { buildMeasures, parseMusic, resolvedChords } from './lib/chart'
 import { TRANSPOSING, chordLabel, displayChord, instrumentShift, prettyNote, transposeKey, type Chord, type Instrument } from './lib/chords'
-import { chartPdf } from './lib/chartPdf'
-import { saveFile, sharesFiles } from './lib/saveFile'
+import { loadPrintOptions, savePrintOptions, type PrintOptions } from './lib/printLayout'
 import { encodeLink, findLinks, newId, parseLink, parseLinks, type ParsedLink, type Song } from './lib/ireal'
 import { useAccount } from './sync/account'
 import {
@@ -104,8 +106,6 @@ interface Menu {
 interface Toast {
   text: string
   undo?: () => void
-  /** stays up until replaced: work in progress */
-  busy?: boolean
 }
 
 // the built-in lists before the curated ones, by their old ids bp0, bp1…, and the list that replaces each
@@ -132,7 +132,7 @@ export default function App() {
   const queryRef = useRef(query)
   queryRef.current = query
   const [menu, setMenu] = useState<Menu | null>(null)
-  const [dialog, setDialog] = useState<null | 'import' | 'settings' | 'share' | 'about'>(null)
+  const [dialog, setDialog] = useState<null | 'import' | 'settings' | 'share' | 'about' | 'print'>(null)
   // signed in on a device holding another account's data: nothing syncs until the user decides, in Settings
   const switching = !!useAccount().switching
   useEffect(() => {
@@ -181,7 +181,7 @@ export default function App() {
   }, [prefs.theme])
 
   useEffect(() => {
-    if (toast && !toast.busy) {
+    if (toast) {
       const t = setTimeout(() => setToastState(null), toast.undo ? 5000 : 2500)
       return () => clearTimeout(t)
     }
@@ -566,24 +566,6 @@ export default function App() {
     window.open(url, '_blank', 'noopener,noreferrer')
   }
 
-  /** Home Screen apps on iPhone and iPad ignore print, so there the chart goes to the share sheet as a PDF */
-  const printChart = async (s: Song) => {
-    if (!sharesFiles('application/pdf')) return window.print()
-    setToastState({ text: 'Making the PDF…', busy: true })
-    let file: File
-    try {
-      file = await chartPdf(
-        <ChartView song={s} transpose={shownTranspose} notation={prefs.notation} showAlt={prefs.showAlt} spelling={prefs.spelling} names={prefs.chordNames} activeCell={null} activeMeasure={null} styleLabel={styleLabel} />,
-        s.title,
-      )
-    } catch {
-      setToast('Could not make the PDF')
-      return
-    }
-    setToastState(null)
-    await saveFile(file, { label: 'PDF ready', title: s.title })
-  }
-
   /** actions on one song, in groups; the song toolbar has its own buttons for the first group */
   const songItems = (s: Song, x: number, y: number, toolbar = false): Menu['items'] => {
     const items: Menu['items'] = []
@@ -615,7 +597,7 @@ export default function App() {
             setToast('Link copied')
           },
         },
-        { label: 'Print / PDF', action: () => printChart(s) },
+        { label: 'Print / PDF…', action: () => setDialog('print') },
       )
     items.push({ label: 'Report a Wrong Chord', action: () => reportChord(s) })
     if (user.trash[s.id]) {
@@ -765,6 +747,25 @@ export default function App() {
     }
   }
 
+  const styleLabel = song ? (settings.style ? resolveStyle(song, settings).name : song.style) : ''
+  // printing: the open chart as it shows, laid out on pages (also for the browser's own Print command)
+  const printChart: PrintChart | null = useMemo(
+    () => (song ? { song, transpose: shownTranspose, notation: prefs.notation, showAlt: prefs.showAlt, spelling: prefs.spelling, names: prefs.chordNames, activeCell: null, activeMeasure: null, styleLabel } : null),
+    [song, shownTranspose, prefs.notation, prefs.showAlt, prefs.spelling, prefs.chordNames, styleLabel],
+  )
+  const [printOpts, setPrintOpts] = useState<PrintOptions>(loadPrintOptions)
+  const [printing, setPrinting] = useState(false)
+  useEffect(() => {
+    const before = () => flushSync(() => setPrinting(true))
+    const after = () => setPrinting(false)
+    window.addEventListener('beforeprint', before)
+    window.addEventListener('afterprint', after)
+    return () => {
+      window.removeEventListener('beforeprint', before)
+      window.removeEventListener('afterprint', after)
+    }
+  }, [])
+
   if (!ready)
     return (
       <div className="loading-screen">
@@ -784,7 +785,6 @@ export default function App() {
   const editing = route.edit && (song || route.song === 'new')
   const editSong: Song | undefined = route.song === 'new' ? { id: newId(), title: '', composer: '', style: 'Medium Swing', key: 'C', transpose: 0, music: '', groove: '', bpm: 0, repeats: 0 } : song
 
-  const styleLabel = song ? (settings.style ? resolveStyle(song, settings).name : song.style) : ''
 
   const showList = wide ? !libraryHidden : !route.song
   const showChart = !!song && (wide || !!route.song)
@@ -1353,6 +1353,20 @@ export default function App() {
           <PlayerPanel song={song} settings={settings} onChange={changeSettings} onPlay={() => play()} onStop={stop} playing={ps.playing} loading={ps.loading} visual={visual} />
         </Sheet>
       )}
+      {dialog === 'print' && printChart && (
+        <Sheet onClose={() => setDialog(null)} title="Print / PDF">
+          <PrintSheet
+            chart={printChart}
+            opts={printOpts}
+            onOpts={(o) => {
+              setPrintOpts(o)
+              savePrintOptions(o)
+            }}
+            onToast={setToast}
+          />
+        </Sheet>
+      )}
+      {printChart && (dialog === 'print' || printing) && <PrintRoot chart={printChart} opts={printOpts} />}
       {dialog === 'import' && (
         <ImportDialog
           onClose={() => setDialog(null)}

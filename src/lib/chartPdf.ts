@@ -1,12 +1,12 @@
-// A PDF of a chart, made on the device, for where window.print() does nothing (see saveFile.ts).
+// A PDF of a chart's printed pages, made on the device, for where window.print() does nothing (see saveFile.ts).
 import type { ReactElement } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
+import { PAPERS, type Paper } from './printLayout'
 
 /** canvas pixels per CSS pixel: 288 dpi on paper */
 const SCALE = 3
 const PT_PER_PX = 0.75
-const MARGIN = 36 // half an inch
 
 const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()))
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
@@ -55,11 +55,6 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   })
 }
 
-/** US-style countries print on Letter, everyone else on A4 */
-function pageSize(): [number, number] {
-  return /-(US|CA|MX|PH|CL|CO|VE)$/i.test(navigator.language) ? [612, 792] : [595.28, 841.89]
-}
-
 const ascii = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0) & 0xff)
 
 /** a PDF string for the document title: UTF-16 with a byte order mark, so any title survives */
@@ -77,21 +72,28 @@ interface PdfImage {
   data: Uint8Array
 }
 
-/** one page with one image, placed at x, y (from the bottom left), w by h points */
-export function onePagePdf(img: PdfImage, page: [number, number], at: [number, number, number, number], title: string): Blob {
+/** a PDF with one full-page image on each page; page size in points */
+export function imagePdf(images: PdfImage[], page: [number, number], title: string): Blob {
   const n = (v: number) => (Math.round(v * 100) / 100).toString()
-  const content = `q ${n(at[2])} 0 0 ${n(at[3])} ${n(at[0])} ${n(at[1])} cm /Im0 Do Q`
+  const [w, h] = page.map(n)
+  const content = `q ${w} 0 0 ${h} 0 0 cm /Im0 Do Q`
+  // 1 catalog, 2 page tree, then page, image and contents for each page, then the document info
+  const pageId = (i: number) => 3 + i * 3
   const objects: (string | [string, Uint8Array])[] = [
     '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${n(page[0])} ${n(page[1])}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>`,
-    [
-      `<< /Type /XObject /Subtype /Image /Width ${img.width} /Height ${img.height} /ColorSpace /${img.gray ? 'DeviceGray' : 'DeviceRGB'} /BitsPerComponent 8 /Filter /${img.filter} /Length ${img.data.length} >>`,
-      img.data,
-    ],
-    [`<< /Length ${content.length} >>`, ascii(content)],
-    `<< /Title ${pdfText(title)} /Producer (jazzbook.app) >>`,
+    `<< /Type /Pages /Kids [${images.map((_, i) => `${pageId(i)} 0 R`).join(' ')}] /Count ${images.length} >>`,
   ]
+  images.forEach((img, i) => {
+    objects.push(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] /Resources << /XObject << /Im0 ${pageId(i) + 1} 0 R >> >> /Contents ${pageId(i) + 2} 0 R >>`,
+      [
+        `<< /Type /XObject /Subtype /Image /Width ${img.width} /Height ${img.height} /ColorSpace /${img.gray ? 'DeviceGray' : 'DeviceRGB'} /BitsPerComponent 8 /Filter /${img.filter} /Length ${img.data.length} >>`,
+        img.data,
+      ],
+      [`<< /Length ${content.length} >>`, ascii(content)],
+    )
+  })
+  objects.push(`<< /Title ${pdfText(title)} /Producer (jazzbook.app) >>`)
   const parts: Uint8Array[] = [ascii('%PDF-1.4\n%\xB5\xB6\xB7\xB8\n')]
   let size = parts[0].length
   const offsets: number[] = []
@@ -132,59 +134,54 @@ async function encode(canvas: HTMLCanvasElement): Promise<PdfImage> {
   return { width, height, gray: false, filter: 'DCTDecode', data: new Uint8Array(await jpeg.arrayBuffer()) }
 }
 
-/** Renders the chart (a ChartView element) off screen at print size and returns it as a one-page PDF. */
-export async function chartPdf(chart: ReactElement, title: string): Promise<File> {
+/** Renders the pages (a PrintPages element) off screen and returns them as a PDF, one image per page. */
+export async function chartPdf(pages: ReactElement, paper: Paper, title: string): Promise<File> {
   const host = document.createElement('div')
-  host.className = 'pdf-sheet'
   host.setAttribute('aria-hidden', 'true')
-  host.style.cssText = 'position:fixed;left:-20000px;top:0;width:900px;pointer-events:none'
+  host.style.cssText = 'position:fixed;left:-20000px;top:0;pointer-events:none'
   document.body.append(host)
   const root = createRoot(host)
   try {
-    flushSync(() => root.render(chart))
+    flushSync(() => root.render(pages))
     await document.fonts?.ready
     await nextFrame()
     await nextFrame()
-    const el = host.querySelector<HTMLElement>('.chart')
-    if (!el) throw new Error('no chart')
-    const rect = el.getBoundingClientRect()
-    const w = Math.ceil(rect.width)
-    const h = Math.ceil(rect.height)
+    const els = [...host.querySelectorAll<HTMLElement>('.print-page')]
+    if (!els.length) throw new Error('no pages')
+    const w = Math.ceil(PAPERS[paper].w)
+    const h = Math.ceil(PAPERS[paper].h)
     const vars = ['--chord-font']
-      .map((v) => `${v}:${getComputedStyle(el).getPropertyValue(v)}`)
+      .map((v) => `${v}:${getComputedStyle(els[0]).getPropertyValue(v)}`)
       .join(';')
       .replace(/"/g, "'")
-    const body = new XMLSerializer().serializeToString(el)
     const css = (await pageCss()).replace(/]]>/g, ']] >')
-    // enlarged with CSS zoom, not an SVG viewBox: WebKit leaves positioned HTML out of SVG scaling
-    const svg =
-      `<svg xmlns="http://www.w3.org/2000/svg" width="${w * SCALE}" height="${h * SCALE}">` +
-      `<style><![CDATA[${css}]]></style>` +
-      `<foreignObject x="0" y="0" width="${w * SCALE}" height="${h * SCALE}">` +
-      `<div xmlns="http://www.w3.org/1999/xhtml" class="pdf-sheet" style="${vars};width:${w}px;zoom:${SCALE}">${body}</div>` +
-      `</foreignObject></svg>`
-    const img = await loadImage('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg))
-    await img.decode?.().catch(() => {})
     const canvas = document.createElement('canvas')
     canvas.width = w * SCALE
     canvas.height = h * SCALE
     const ctx = canvas.getContext('2d')!
-    const draw = () => {
-      ctx.fillStyle = '#fff'
-      ctx.fillRect(0, 0, canvas.width, canvas.height)
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+    const images: PdfImage[] = []
+    for (const el of els) {
+      // enlarged with CSS zoom, not an SVG viewBox: WebKit leaves positioned HTML out of SVG scaling
+      const svg =
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${w * SCALE}" height="${h * SCALE}">` +
+        `<style><![CDATA[${css}]]></style>` +
+        `<foreignObject x="0" y="0" width="${w * SCALE}" height="${h * SCALE}">` +
+        `<div xmlns="http://www.w3.org/1999/xhtml" style="${vars};width:${w}px;zoom:${SCALE}">${new XMLSerializer().serializeToString(el)}</div>` +
+        `</foreignObject></svg>`
+      const img = await loadImage('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg))
+      await img.decode?.().catch(() => {})
+      const draw = () => {
+        ctx.fillStyle = '#fff'
+        ctx.fillRect(0, 0, canvas.width, canvas.height)
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+      }
+      // Safari can paint an SVG image before its fonts are ready; the second paint has them
+      draw()
+      await wait(120)
+      draw()
+      images.push(await encode(canvas))
     }
-    // Safari can paint an SVG image before its fonts are ready; the second paint has them
-    draw()
-    await wait(120)
-    draw()
-    const image = await encode(canvas)
-    const page = pageSize()
-    const box = [page[0] - 2 * MARGIN, page[1] - 2 * MARGIN]
-    const k = Math.min(1, box[0] / (w * PT_PER_PX), box[1] / (h * PT_PER_PX)) * PT_PER_PX
-    const dw = w * k
-    const dh = h * k
-    const pdf = onePagePdf(image, page, [(page[0] - dw) / 2, page[1] - MARGIN - dh, dw, dh], title)
+    const pdf = imagePdf(images, [PAPERS[paper].w * PT_PER_PX, PAPERS[paper].h * PT_PER_PX], title)
     const name = (title.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Chart') + '.pdf'
     return new File([pdf], name, { type: 'application/pdf' })
   } finally {

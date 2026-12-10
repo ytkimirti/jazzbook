@@ -5,7 +5,7 @@ import type { Song } from '../lib/ireal'
 import { memorizeStages } from '../lib/memorize'
 import { chordToText } from '../lib/textchart'
 
-interface Props {
+export interface ChartViewProps {
   song: Song
   transpose: number
   notation: 'symbols' | 'text'
@@ -26,6 +26,8 @@ interface Props {
   onClearSelection?: () => void
   styleLabel?: string
   compact?: boolean
+  /** rows [from, to) only, for one printed page; the title block shows with the first row */
+  rowRange?: [number, number]
 }
 
 /** Quality spelled out in letters: maj7, m7, m7b5, dim7 */
@@ -194,7 +196,7 @@ const BAR_ROOM: Record<string, number> = { '}': 0.34, Z: 0.24, ']': 0.2 }
 
 const SECTION_LABEL: Record<string, string> = { i: 'In', v: 'V' }
 
-export function ChartView({ song, transpose, notation, showAlt, spelling = 'auto', names = 'letters', memorizeChorus = null, memorizeRange, activeCell, activeMeasure, onCellTap, selection, onSelect, onClearSelection, styleLabel, compact }: Props) {
+export function ChartView({ song, transpose, notation, showAlt, spelling = 'auto', names = 'letters', memorizeChorus = null, memorizeRange, activeCell, activeMeasure, onCellTap, selection, onSelect, onClearSelection, styleLabel, compact, rowRange }: ChartViewProps) {
   const cells = useMemo(() => parseMusic(song.music), [song.music])
   const key = transposeKey(song.key || 'C', transpose)
   const hiding = memorizeChorus !== null && memorizeChorus > 0
@@ -394,14 +396,17 @@ export function ChartView({ song, transpose, notation, showAlt, spelling = 'auto
 
   return (
     <div className={`chart${compact ? ' compact' : ''}`} style={{ '--rows': rows.length, '--extra': rows.reduce((a, row, r) => a + extraGap(row, r), 0) } as CSSProperties}>
-      <header className="chart-head">
-        <div className="chart-style">{styleLabel ? `(${styleLabel})` : ''}</div>
-        <h1 className="chart-title">{song.title}</h1>
-        <div className="chart-composer">{song.composer}</div>
-        <div className="chart-key">Key of {prettyKey(key)}</div>
-      </header>
+      {(!rowRange || rowRange[0] === 0) && (
+        <header className="chart-head">
+          <div className="chart-style">{styleLabel ? `(${styleLabel})` : ''}</div>
+          <h1 className="chart-title">{song.title}</h1>
+          <div className="chart-composer">{song.composer}</div>
+          <div className="chart-key">Key of {prettyKey(key)}</div>
+        </header>
+      )}
       <div className={`grid${onSelect ? ' selectable' : ''}`} ref={grid} onPointerDown={onPointerDown}>
         {rows.map((row, r) => {
+          if (rowRange && (r < rowRange[0] || r >= rowRange[1])) return null
           const extra = extraGap(row, r)
           return (
             <div className="row" key={r} style={extra ? { marginTop: `calc(var(--cell) * ${0.8 + extra})` } : undefined}>

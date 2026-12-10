@@ -33,7 +33,7 @@ export function PrintSheet({ chart, opts, onOpts, onToast }: { chart: PrintChart
         <span>Paper</span>
         <div className="seg-group">
           {(Object.keys(PAPERS) as Paper[]).map((p) => (
-            <button key={p} className={opts.paper === p ? 'on' : ''} onClick={() => onOpts({ ...opts, paper: p })}>
+            <button key={p} className={opts.paper === p ? 'on' : ''} aria-pressed={opts.paper === p} onClick={() => onOpts({ ...opts, paper: p })}>
               {PAPERS[p].name}
             </button>
           ))}
@@ -41,7 +41,7 @@ export function PrintSheet({ chart, opts, onOpts, onToast }: { chart: PrintChart
         <span>Size</span>
         <div className="seg-group">
           {SIZES.map((z) => (
-            <button key={z.id} className={opts.size === z.id ? 'on' : ''} onClick={() => onOpts({ ...opts, size: z.id })}>
+            <button key={z.id} className={opts.size === z.id ? 'on' : ''} aria-pressed={opts.size === z.id} onClick={() => onOpts({ ...opts, size: z.id })}>
               {z.name}
             </button>
           ))}

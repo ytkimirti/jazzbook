@@ -22,7 +22,8 @@ export function PrintPages({ chart, opts, layout, gap = 0, shave = 0 }: { chart:
       {layout.pages.map((range, i) => (
         <div
           className="print-page"
-          key={i}
+          // a new page for each layout: ChartView squeezes its chords once, for the size it mounts at
+          key={`${opts.paper}:${layout.cell}:${range[0]}-${range[1]}`}
           // shave: a hair under the paper so rounding never spills a blank page when printing
           style={{ width: paper.w, height: paper.h - shave, padding: `${PAGE_MARGIN.top}px ${PAGE_MARGIN.x}px 0`, '--page-cell': `${layout.cell}px`, '--page-w': `${paper.w - 2 * PAGE_MARGIN.x}px` } as CSSProperties}
         >
@@ -70,9 +71,9 @@ export function PrintPreview({ chart, opts, layout }: { chart: PrintChart; opts:
   const n = layout.pages.length
   const s = width / paper.w
   return (
-    <div className="print-preview" ref={box} style={{ height: (n * paper.h + (n - 1) * gap) * s }} aria-label="Print preview">
+    <div className="print-preview" ref={box} style={{ height: (n * paper.h + (n - 1) * gap) * s }} role="img" aria-label={`Preview: ${n === 1 ? '1 page' : `${n} pages`}`}>
       {width > 0 && (
-        <div style={{ transform: `scale(${s})`, transformOrigin: '0 0', width: paper.w }}>
+        <div style={{ transform: `scale(${s})`, transformOrigin: '0 0', width: paper.w }} aria-hidden="true">
           <PrintPages chart={chart} opts={opts} layout={layout} gap={gap} />
         </div>
       )}

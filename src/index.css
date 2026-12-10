@@ -2867,6 +2867,11 @@ input.range::-moz-range-thumb {
   body:has(> .print-root) > :not(.print-root) {
     display: none !important;
   }
+  /* the dark theme's page color must not show in the hair left under each page */
+  html:has(> body > .print-root),
+  body:has(> .print-root) {
+    background: #fff !important;
+  }
   .print-root {
     position: static;
     visibility: visible;

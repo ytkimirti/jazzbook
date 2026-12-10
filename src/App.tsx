@@ -753,6 +753,10 @@ export default function App() {
     () => (song ? { song, transpose: shownTranspose, notation: prefs.notation, showAlt: prefs.showAlt, spelling: prefs.spelling, names: prefs.chordNames, activeCell: null, activeMeasure: null, styleLabel } : null),
     [song, shownTranspose, prefs.notation, prefs.showAlt, prefs.spelling, prefs.chordNames, styleLabel],
   )
+  // sheets about the open song close with it, so they never reopen over the next song
+  useEffect(() => {
+    if (!song) setDialog((d) => (d === 'print' || d === 'about' ? null : d))
+  }, [song])
   const [printOpts, setPrintOpts] = useState<PrintOptions>(loadPrintOptions)
   const [printing, setPrinting] = useState(false)
   useEffect(() => {

@@ -9,7 +9,8 @@ export type PrintChart = Omit<ChartViewProps, 'rowRange'>
 
 export function usePrintLayout(chart: PrintChart, opts: PrintOptions): PrintLayout {
   const cells = useMemo(() => parseMusic(chart.song.music), [chart.song.music])
-  return useMemo(() => layoutPrint(cells, opts), [cells, opts.paper, opts.size])
+  const { title, composer } = chart.song
+  return useMemo(() => layoutPrint(cells, opts, { title, composer }), [cells, opts.paper, opts.size, title, composer])
 }
 
 /** Every page of the chart at paper size. `gap` spaces pages apart on screen; printing leaves it 0. */
@@ -44,7 +45,7 @@ export function PrintPages({ chart, opts, layout, gap = 0, shave = 0 }: { chart:
 export function PrintRoot({ chart, opts }: { chart: PrintChart; opts: PrintOptions }) {
   const layout = usePrintLayout(chart, opts)
   return createPortal(
-    <div className="print-root">
+    <div className="print-root" aria-hidden="true">
       <style>{`@page { size: ${PAPERS[opts.paper].css}; margin: 0; }`}</style>
       <PrintPages chart={chart} opts={opts} layout={layout} shave={2} />
     </div>,

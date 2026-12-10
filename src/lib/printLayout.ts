@@ -22,10 +22,28 @@ export const PAGE_MARGIN = { x: 40, top: 44, bottom: 56 }
 const PAD_TOP = 0.45
 const PAD_BOTTOM = 0.8
 const HEAD = 2.05
+/** a wrapped title adds a line of 0.8-cell bold type, a wrapped composer one of 0.5-cell type */
+const TITLE_LINE = 0.9
+const COMPOSER_LINE = 0.56
 const ROW = 1.72 + 0.8
 const WIDTH = 17.5
 /** fit never shrinks chords below this share of the large size */
 const MIN_SCALE = 0.62
+
+/** words on the title block, which may wrap onto more lines */
+export interface PrintHead {
+  title: string
+  composer: string
+}
+
+/** title block height in cells at this chart width (in cells); widths are rough averages of the fonts */
+function headUnits(head: PrintHead | undefined, widthCells: number): number {
+  if (!head) return HEAD
+  const titleLines = Math.max(1, Math.ceil((head.title.length * 0.8 * 0.6) / (widthCells - 1.5)))
+  // the composer shares its row with the style and key: about 40% of the width
+  const composerLines = Math.max(1, Math.ceil((head.composer.length * 0.5 * 0.58) / (widthCells * 0.4)))
+  return HEAD + (titleLines - 1) * TITLE_LINE + (composerLines - 1) * COMPOSER_LINE
+}
 
 export interface PrintLayout {
   /** px per cell */
@@ -41,12 +59,12 @@ export function chartRows(cells: Cell[]): Cell[][] {
 }
 
 /** rows on each page at this cell size: a page takes rows while they fit, and a section never starts on a page's last row */
-export function paginate(rows: Cell[][], cell: number, pageH: number): [number, number][] {
+export function paginate(rows: Cell[][], cell: number, pageH: number, head = HEAD): [number, number][] {
   const room = (pageH - PAGE_MARGIN.top - PAGE_MARGIN.bottom) / cell
   const pitch = rows.map((row, r) => ROW + extraGap(row, r))
   const pages: [number, number][] = []
   let start = 0
-  let used = PAD_TOP + HEAD
+  let used = PAD_TOP + head
   for (let r = 0; r < rows.length; r++) {
     if (r > start && used + pitch[r] + PAD_BOTTOM > room) {
       let cut = r
@@ -63,23 +81,26 @@ export function paginate(rows: Cell[][], cell: number, pageH: number): [number, 
   return pages
 }
 
-export function layoutPrint(cells: Cell[], { paper, size }: PrintOptions): PrintLayout {
+export function layoutPrint(cells: Cell[], { paper, size }: PrintOptions, head?: PrintHead): PrintLayout {
   const { w, h } = PAPERS[paper]
   const rows = chartRows(cells)
-  const large = (w - 2 * PAGE_MARGIN.x) / WIDTH
-  if (size === 'large') return { cell: large, pages: paginate(rows, large, h) }
+  // bars always span the page width, so a smaller cell makes the chart more cells wide
+  const contentW = w - 2 * PAGE_MARGIN.x
+  const large = contentW / WIDTH
+  const pages = (cell: number) => paginate(rows, cell, h, headUnits(head, contentW / cell))
+  if (size === 'large') return { cell: large, pages: pages(large) }
   // the fewest pages the chart fits on at a readable size, then the biggest chords that keep it there
-  const fewest = paginate(rows, large * MIN_SCALE, h).length
-  const atLarge = paginate(rows, large, h)
+  const fewest = pages(large * MIN_SCALE).length
+  const atLarge = pages(large)
   if (atLarge.length <= fewest) return { cell: large, pages: atLarge }
   let lo = large * MIN_SCALE
   let hi = large
   for (let i = 0; i < 24; i++) {
     const mid = (lo + hi) / 2
-    if (paginate(rows, mid, h).length <= fewest) lo = mid
+    if (pages(mid).length <= fewest) lo = mid
     else hi = mid
   }
-  return { cell: lo, pages: paginate(rows, lo, h) }
+  return { cell: lo, pages: pages(lo) }
 }
 
 /** US-style countries print on Letter, everyone else on A4 */

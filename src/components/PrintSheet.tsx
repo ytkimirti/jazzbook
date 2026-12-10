@@ -20,7 +20,6 @@ export function PrintSheet({ chart, opts, onOpts, onToast }: { chart: PrintChart
     setBusy(true)
     try {
       const file = await chartPdf(<PrintPages chart={chart} opts={opts} layout={layout} />, opts.paper, chart.song.title)
-      setBusy(false)
       await saveFile(file, { label: 'PDF ready', title: chart.song.title })
     } catch {
       onToast('Could not make the PDF')

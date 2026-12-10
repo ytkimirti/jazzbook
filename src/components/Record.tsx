@@ -445,7 +445,7 @@ function TakesPanel({ songId, title, onClose }: { songId: string; title: string;
     setBusy(t.id)
     try {
       const f = needsMix(t) && prepared?.key === mixKey(t) ? prepared.file : await exportFile(t)
-      void saveFile(f, 'Take ready')
+      void saveFile(f, { label: 'Take ready' })
     } catch {
       setUi({ toast: 'Could not export the take' })
     } finally {

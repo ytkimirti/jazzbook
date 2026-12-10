@@ -1,6 +1,6 @@
 // Settings sections: optional account (sign in to sync) and backup/restore file.
 import { useEffect, useRef, useState } from 'react'
-import { iosHomeScreen, saveFile } from '../lib/saveFile'
+import { saveFile, sharesFiles } from '../lib/saveFile'
 import { getState, mergePrefs, setPrefs, setUser, useStore } from '../state/store'
 import { confirmSwitch, deleteAccount, deleteSyncedData, openProfile, requestPersistentStorage, signIn, signOut, syncNow, uploadAgain, useAccount, type Account as AccountState } from '../sync/account'
 import type { Backup } from '../sync/backup'
@@ -34,7 +34,7 @@ async function downloadBackup(): Promise<string> {
   const { backupFileName, makeBackup } = await backup()
   const s = getState()
   const file = new File([makeBackup(s.user, s.prefs)], backupFileName(), { type: 'application/json' })
-  return (await saveFile(file, 'Backup ready')) ? file.name : ''
+  return (await saveFile(file, { label: 'Backup ready' })) ? file.name : ''
 }
 
 function Card({ acc }: { acc: AccountState }) {
@@ -63,6 +63,7 @@ function SwitchBox({ acc, from, unsynced }: { acc: AccountState; from: string; u
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const me = acc.email || acc.name || 'this account'
+  const viaShare = sharesFiles('application/json')
   const ready = !!file && (!unsynced || sure)
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => box.current?.scrollIntoView({ block: 'nearest' }), []) // Settings opens on its own for this
@@ -81,7 +82,7 @@ function SwitchBox({ acc, from, unsynced }: { acc: AccountState; from: string; u
       )}
       <ol className="account-steps">
         <li>
-          <span>Download a backup of what's here now.</span>
+          <span>{viaShare ? 'Save' : 'Download'} a backup of what's here now.</span>
           <button
             className={`btn${file ? '' : ' primary'}`}
             disabled={busy}
@@ -95,11 +96,11 @@ function SwitchBox({ acc, from, unsynced }: { acc: AccountState; from: string; u
               }
             }}
           >
-            {file ? 'Download again' : 'Download backup'}
+            {viaShare ? (file ? 'Save again' : 'Save backup') : file ? 'Download again' : 'Download backup'}
           </button>
         </li>
         <li>
-          <span>{file ? <>Check that <b>{file}</b> is {iosHomeScreen() ? 'saved' : 'in your downloads'}, then switch.</> : 'Then switch.'}</span>
+          <span>{file ? <>Check that <b>{file}</b> is {viaShare ? 'saved' : 'in your downloads'}, then switch.</> : 'Then switch.'}</span>
           {!!unsynced && file && (
             <label className="account-check">
               <input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} /> I have the backup. Remove the unsynced changes from this device.
@@ -120,7 +121,7 @@ function SwitchBox({ acc, from, unsynced }: { acc: AccountState; from: string; u
               }
             }}
           >
-            Downloaded? Switch now
+            {viaShare ? 'Saved? Switch now' : 'Downloaded? Switch now'}
           </button>
         </li>
       </ol>

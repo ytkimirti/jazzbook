@@ -581,7 +581,7 @@ export default function App() {
       return
     }
     setToastState(null)
-    await saveFile(file, 'PDF ready')
+    await saveFile(file, { label: 'PDF ready', title: s.title })
   }
 
   /** actions on one song, in groups; the song toolbar has its own buttons for the first group */

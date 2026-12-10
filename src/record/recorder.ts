@@ -8,7 +8,7 @@
 //    the takes panel plays these so the balance and the sync slider can fix things afterwards.
 import { effectiveTempo, player, type PlaySettings } from '../audio/engine'
 import { transposeKey } from '../lib/chords'
-import { iosHomeScreen, saveFile } from '../lib/saveFile'
+import { saveFile, sharesFiles } from '../lib/saveFile'
 import type { Song } from '../lib/ireal'
 import { takes } from './db'
 import { isAppleWebKit, makeTake, MAX_TAKE_SECONDS, mediaErrorMessage, pickMime, roundTripLatency, takeFileName, type TakeMeta } from './takes'
@@ -360,8 +360,11 @@ export class Recorder {
       this.askPersist()
     } catch {
       // keep the take anyway: hand it over as a file
-      void saveFile(new File([main], takeFileName(meta), { type: main.type.split(';')[0] }), 'Take ready')
-      this.set({ ...IDLE, error: iosHomeScreen() ? 'Not enough space to keep the take here. Share it to save it somewhere else.' : 'Not enough space to keep the take here, so it was downloaded instead' })
+      const file = new File([main], takeFileName(meta), { type: main.type.split(';')[0] })
+      const viaShare = sharesFiles(file.type)
+      void saveFile(file, { label: 'No room to keep this take', keep: true })
+      // on the share sheet, the bar with the Share button says it (a message here would cover it)
+      this.set({ ...IDLE, error: viaShare ? '' : 'Not enough space to keep the take here, so it was downloaded instead' })
     }
   }
 

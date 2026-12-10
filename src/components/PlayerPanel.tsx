@@ -112,7 +112,7 @@ const PRACTICE_TRANSPOSE = [
 ]
 
 function download(blob: Blob, name: string, label: string) {
-  void saveFile(new File([blob], name, { type: blob.type }), label)
+  void saveFile(new File([blob], name, { type: blob.type }), { label })
 }
 
 export interface PlayerProps {

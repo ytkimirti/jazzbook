@@ -2587,6 +2587,10 @@ input.range::-moz-range-thumb {
   font-weight: 700;
   padding: 0;
 }
+/* the only copy of a take: above the other messages, so another save's bar never covers it */
+.toast.share-ask.keep {
+  bottom: calc(142px + env(safe-area-inset-bottom));
+}
 .toast .share-ask-close {
   color: inherit;
   opacity: 0.55;

@@ -30,12 +30,12 @@ export function downloadBlob(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(a.href), 30_000)
 }
 
-type Shared = 'shared' | 'cancelled' | 'busy' | 'failed'
+type Shared = 'shared' | 'cancelled' | 'failed'
 
 const share = (file: File, title?: string): Promise<Shared> =>
   navigator.share(title ? { files: [file], title } : { files: [file] }).then(
     () => 'shared',
-    (e: { name?: string }) => (e?.name === 'AbortError' ? 'cancelled' : e?.name === 'InvalidStateError' ? 'busy' : 'failed'),
+    (e: { name?: string }) => (e?.name === 'AbortError' ? 'cancelled' : 'failed'),
   )
 
 /** the bar for files that can be made again; a new one replaces it */
@@ -115,7 +115,7 @@ export async function saveFile(file: File, { label, title, keep = false }: SaveO
   }
   const r = await share(file, title)
   if (r === 'shared') return true
-  // another share sheet is open, or the user cancelled: only the only copy gets a second chance
-  if (!keep && (r === 'busy' || r === 'cancelled')) return false
+  // the user said no: only the only copy gets a second chance (a busy sheet or an expired tap gets the bar)
+  if (r === 'cancelled' && !keep) return false
   return askToShare(file, label, title, keep)
 }

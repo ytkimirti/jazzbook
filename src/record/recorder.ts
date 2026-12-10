@@ -363,8 +363,7 @@ export class Recorder {
       const file = new File([main], takeFileName(meta), { type: main.type.split(';')[0] })
       const viaShare = sharesFiles(file.type)
       void saveFile(file, { label: 'No room to keep this take', keep: true })
-      // on the share sheet, the bar with the Share button says it (a message here would cover it)
-      this.set({ ...IDLE, error: viaShare ? '' : 'Not enough space to keep the take here, so it was downloaded instead' })
+      this.set({ ...IDLE, error: viaShare ? 'Not enough space to keep the take here: share it to save it somewhere else' : 'Not enough space to keep the take here, so it was downloaded instead' })
     }
   }
 

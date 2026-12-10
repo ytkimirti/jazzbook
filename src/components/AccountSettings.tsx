@@ -29,7 +29,7 @@ function summary(u: Parameters<typeof dataSummary>[0]): string {
 
 const backup = () => import('../sync/backup')
 
-/** Saves a backup file of everything on this device; returns its file name, or '' when the share was cancelled. */
+/** Saves a backup file of everything on this device; returns its file name, or '' when it wasn't handed over. */
 async function saveBackup(): Promise<string> {
   const { backupFileName, makeBackup } = await backup()
   const s = getState()

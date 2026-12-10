@@ -2591,7 +2591,7 @@ input.range::-moz-range-thumb {
 .share-asks {
   position: fixed;
   left: 50%;
-  bottom: calc(190px + env(safe-area-inset-bottom));
+  bottom: calc(210px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
   z-index: 62;
   display: flex;

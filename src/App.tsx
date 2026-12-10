@@ -1370,7 +1370,8 @@ export default function App() {
           />
         </Sheet>
       )}
-      {printChart && (dialog === 'print' || printing) && <PrintRoot chart={printChart} opts={printOpts} />}
+      {/* not while editing: the saved chart isn't the draft on screen */}
+      {printChart && !route.edit && (dialog === 'print' || printing) && <PrintRoot chart={printChart} opts={printOpts} />}
       {dialog === 'import' && (
         <ImportDialog
           onClose={() => setDialog(null)}

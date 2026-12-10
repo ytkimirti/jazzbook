@@ -21,7 +21,7 @@ export const PAGE_MARGIN = { x: 40, top: 44, bottom: 56 }
 // chart geometry in cell units, from index.css: .chart padding, .chart-head, .row height + margin
 const PAD_TOP = 0.45
 const PAD_BOTTOM = 0.8
-const HEAD = 2.05
+const HEAD = 1.75
 /** a wrapped title adds a line of 0.8-cell bold type, a wrapped composer one of 0.5-cell type */
 const TITLE_LINE = 0.9
 const COMPOSER_LINE = 0.56
@@ -39,9 +39,9 @@ export interface PrintHead {
 /** title block height in cells at this chart width (in cells); widths are rough averages of the fonts */
 function headUnits(head: PrintHead | undefined, widthCells: number): number {
   if (!head) return HEAD
-  const titleLines = Math.max(1, Math.ceil((head.title.length * 0.8 * 0.6) / (widthCells - 1.5)))
+  const titleLines = Math.max(1, Math.ceil((head.title.length * 0.8 * 0.54) / (widthCells - 1.5)))
   // the composer shares its row with the style and key: about 40% of the width
-  const composerLines = Math.max(1, Math.ceil((head.composer.length * 0.5 * 0.58) / (widthCells * 0.4)))
+  const composerLines = Math.max(1, Math.ceil((head.composer.length * 0.5 * 0.52) / (widthCells * 0.42)))
   return HEAD + (titleLines - 1) * TITLE_LINE + (composerLines - 1) * COMPOSER_LINE
 }
 

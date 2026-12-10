@@ -545,13 +545,13 @@ const BANK_BALLAD = parseFigures('ba', CORPUS_BALLAD_RHYTHMS)
 const BANK_WALTZ = parseFigures('wz', CORPUS_WALTZ_RHYTHMS)
 const BANK_BOSSA = parseFigures('bo', CORPUS_BOSSA_RHYTHMS)
 // weights fitted against the recordings; the offline corpus scripts adjust them (and switch the corpus off) to compare
-// v5: checked against the Turing-test scorer (a classifier trying to tell these bars from real pianists' on the same charts,
-// with pedal-aware note lengths). warm: how often a figure hit is held past the pianist's own length, rising to always at slow
-// tempos (below slowFrom); calm: how far normal comping sits below the pianists' density; land: how often a change the figure
-// missed is struck square on its beat rather than pushed or answered
+// v5, checked against the Turing-test scorer (a classifier telling these bars from real pianists' on the same charts, with
+// pedal-aware note lengths). warm: in swing and waltz at normal and busy comping, how often a figure hit is held past its recorded
+// length; real pianists mix short stabs with held chords. It starts rising at slowFrom bpm and reaches always 60 bpm below it.
+// land: how often a change the figure missed is struck square on its beat rather than pushed or answered.
 export const RHYTHM_TUNING = {
-  mismatch: 2.8, spread: 1.3, tilt: 0.11, auto: 0.10, energy: 2.2, head: 0.35, density: 2.6, sparse: 3.2, corpus: true,
-  warm: 0.18, slowFrom: 130, calm: 0.82, land: 0.05,
+  mismatch: 2.8, spread: 1.3, tilt: 0.11, auto: 0.10, energy: 2.2, head: 0.35, density: 2.6, sparse: 2.6, corpus: true,
+  warm: 0.18, slowFrom: 130, land: 0.05,
 }
 const figureWeights = new Map<string, number[]>()
 let prevFigHits = -1
@@ -582,7 +582,7 @@ function chooseRhythm(energy: number, head: boolean, tempo: number, density: num
     if (figureWeights.size > 256) figureWeights.clear()
     const fastTempoPenalty = bank === BANK_FAST ? Math.max(0, tempo - 255) / 60 : Math.max(0, tempo - 175) / 55
     // Leave breathing room for a soloist playing over the track (especially in slow ballads)
-    const calmBias = (mode === 'ballad' ? -0.60 : -0.20) * RHYTHM_TUNING.calm
+    const calmBias = mode === 'ballad' ? -0.60 : -0.20
     if (density === 0) {
       // exponential tilt shifts the mean with energy, head, tempo and phrase momentum without crushing the natural variance
       const shift = (energy - .55) * RHYTHM_TUNING.energy - (head ? RHYTHM_TUNING.head : 0) - (mode === 'swing' ? fastTempoPenalty : 0)
@@ -608,7 +608,7 @@ function chooseRhythm(energy: number, head: boolean, tempo: number, density: num
     }
     // sparse / busy settings move the target further and hold it tighter
     const baseMean = Math.max(1.2, bank.mean + calmBias * 1.4)
-    const target = Math.max(density < 0 ? .5 : 1.0, baseMean + (energy - .55) * RHYTHM_TUNING.energy - (head ? RHYTHM_TUNING.head : 0) - (mode === 'swing' ? fastTempoPenalty : 0)
+    const target = Math.max(1.0, baseMean + (energy - .55) * RHYTHM_TUNING.energy - (head ? RHYTHM_TUNING.head : 0) - (mode === 'swing' ? fastTempoPenalty : 0)
       + density * (density < 0 ? RHYTHM_TUNING.sparse : RHYTHM_TUNING.density))
     const spread = RHYTHM_TUNING.spread
     const key = `d|${bank.id}|${changes.join('.')}|${Math.round(target * 4)}|${spread}|${RHYTHM_TUNING.mismatch}`
@@ -817,12 +817,16 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     }
     const pad = mode === 'ballad' ? .025 : .042
     const avail = Math.max(.09, end - time - pad)
-    // Sustain: pianists mix short stabs with chords held on the pedal so a soloist has a harmonic cushion. A figure hit keeps
-    // its recorded length unless it is held warm; at slow tempos (and in a ballad taken up to swing tempo) a stab leaves too long
-    // a hole, so more are held. Hits with no recorded length (added for a missed change, odd meters) are always shaped here.
+    // Sustain: pianists mix short stabs with chords held on the pedal so a soloist has a harmonic cushion. In swing and waltz a
+    // figure hit keeps its recorded length unless it is held warm. Everything else is always held: slow tempos and a ballad taken
+    // up to swing tempo (a stab leaves too long a hole), sparse comping (few hits, so each one rings), bossa (often guitar), and
+    // hits with no recorded length (added for a missed change, odd meters).
     const nextIsClose = hits[i + 1] !== undefined && hits[i + 1] - t <= .90
-    const warm = sustain ? 1 : RHYTHM_TUNING.warm + (1 - RHYTHM_TUNING.warm) * Math.max(0, Math.min(1, (RHYTHM_TUNING.slowFrom - tempo) / 60))
-    if (mode !== 'ballad' && written !== undefined && compFromCorpus && rand() >= warm) {
+    // a stab before four or more beats of space would leave a hole: those ring
+    const stabs = (mode === 'swing' || mode === 'waltz') && !sustain && (m.density ?? 0) >= 0 && written !== undefined && compFromCorpus
+      && (hits[i + 1] ?? B) - t < 4
+    const warm = RHYTHM_TUNING.warm + (1 - RHYTHM_TUNING.warm) * Math.max(0, Math.min(1, (RHYTHM_TUNING.slowFrom - tempo) / 60))
+    if (stabs && rand() >= warm) {
       // keep the pianist's own length
     } else if (mode === 'ballad') {
       if (avail >= .75) length = Math.max(length, avail * (.80 + rand() * .15))
@@ -992,7 +996,7 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number): {
       if (style.family === 'twofeel' || inTwo) walkingBass(m, notes, 2, tempo, true)
       else if (style.family === 'balladSwing') walkingBass(m, notes, B >= 4 && m.barInPhrase % 8 >= 6 ? 1 : 2, tempo, tempo >= 100)
       else walkingBass(m, notes, 1, tempo, true)
-      // comping (a ballad played at swing tempo >= 100 bpm comps like swing; slow ballads use ballad corpus figures when available)
+      // comping (a ballad played at swing tempo >= 100 bpm comps with swing figures but holds its chords; slow ballads use ballad corpus figures when available)
       if (style.family === 'balladSwing' && tempo < 100) {
         if (RHYTHM_TUNING.corpus && BANK_BALLAD.figs.length) swingComp(m, notes, tempo, 'ballad')
         else {

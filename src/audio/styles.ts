@@ -545,7 +545,13 @@ const BANK_BALLAD = parseFigures('ba', CORPUS_BALLAD_RHYTHMS)
 const BANK_WALTZ = parseFigures('wz', CORPUS_WALTZ_RHYTHMS)
 const BANK_BOSSA = parseFigures('bo', CORPUS_BOSSA_RHYTHMS)
 // weights fitted against the recordings; the offline corpus scripts adjust them (and switch the corpus off) to compare
-export const RHYTHM_TUNING = { mismatch: 2.8, spread: 1.3, tilt: 0.11, auto: 0.10, energy: 2.2, head: 0.35, density: 2.6, sparse: 2.6, corpus: true }
+// v5: fitted against the Turing-test scorer (a classifier trying to tell these bars from real pianists' on the same charts), with caps on audible leaps.
+// warm: how often a hit is held past the pianist's own length (real players mix short stabs with held chords); calm: how far normal
+// comping sits below the pianists' density; center/centerVar/arch/topCap/maxTop: the register and how much it wanders over 8 bars
+export const RHYTHM_TUNING = {
+  mismatch: 2.14, spread: 1.3, tilt: 0.18, auto: 0.10, energy: 2.2, head: 0.35, density: 2.6, sparse: 3.2, corpus: true,
+  calm: 0.82, warm: 0.18, center: 60.7, centerVar: 5.7, arch: 1.65, topCap: 77, maxTop: 77.5, slotVel: 0.39, accent: 0.82, land: 0.05,
+}
 const figureWeights = new Map<string, number[]>()
 let prevFigHits = -1
 let prevBankId = ''
@@ -575,7 +581,7 @@ function chooseRhythm(energy: number, head: boolean, tempo: number, density: num
     if (figureWeights.size > 256) figureWeights.clear()
     const fastTempoPenalty = bank === BANK_FAST ? Math.max(0, tempo - 255) / 60 : Math.max(0, tempo - 175) / 55
     // Leave breathing room for a soloist playing over the track (especially in slow ballads)
-    const calmBias = mode === 'ballad' ? -0.60 : -0.20
+    const calmBias = (mode === 'ballad' ? -0.60 : -0.20) * RHYTHM_TUNING.calm
     if (density === 0) {
       // exponential tilt shifts the mean with energy, head, tempo and phrase momentum without crushing the natural variance
       const shift = (energy - .55) * RHYTHM_TUNING.energy - (head ? RHYTHM_TUNING.head : 0) - (mode === 'swing' ? fastTempoPenalty : 0)
@@ -601,7 +607,7 @@ function chooseRhythm(energy: number, head: boolean, tempo: number, density: num
     }
     // sparse / busy settings move the target further and hold it tighter
     const baseMean = Math.max(1.2, bank.mean + calmBias * 1.4)
-    const target = Math.max(1.0, baseMean + (energy - .55) * RHYTHM_TUNING.energy - (head ? RHYTHM_TUNING.head : 0) - (mode === 'swing' ? fastTempoPenalty : 0)
+    const target = Math.max(density < 0 ? .5 : 1.0, baseMean + (energy - .55) * RHYTHM_TUNING.energy - (head ? RHYTHM_TUNING.head : 0) - (mode === 'swing' ? fastTempoPenalty : 0)
       + density * (density < 0 ? RHYTHM_TUNING.sparse : RHYTHM_TUNING.density))
     const spread = RHYTHM_TUNING.spread
     const key = `d|${bank.id}|${changes.join('.')}|${Math.round(target * 4)}|${spread}|${RHYTHM_TUNING.mismatch}`
@@ -735,13 +741,15 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     const push = c.beat >= 1 ? eighthAt(c.beat - 1) : -1
     const late = c.beats > 1 ? eighthAt(c.beat) : -1
     const off2 = c.beat === 0 && c.beats >= 2 ? 1 : -1
-    const r = rand()
     const canPush = !tiedAt(push) && spaceAt(push) && harmonyAt(push) === c.chord
     const canLate = !tiedAt(late) && spaceAt(late) && harmonyAt(late) === c.chord
     const canOff2 = !tiedAt(off2) && spaceAt(off2) && harmonyAt(off2) === c.chord
-    let t = canPush && r < .45 ? push
-      : canLate && (canPush ? r > .82 : r < .45) ? late
-        : canOff2 && r < .76 ? off2 : c.beat
+    // pianists push a change or answer it off the beat far more often than they land square on it
+    const options: [number, number][] = [[c.beat, RHYTHM_TUNING.land]]
+    if (canPush) options.push([push, .5])
+    if (canLate) options.push([late, .25])
+    if (canOff2) options.push([off2, .25])
+    let t = options[weightedIndex(options.map((o) => o[1]))][0]
     if (tiedAt(t)) {
       if (canLate) t = late
       else if (canOff2) t = off2
@@ -756,13 +764,13 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
   // Smooth 8-bar phrase arch: gentle contour in the warm comping zone instead of abrupt 4-bar register jumps
   const barIn8 = m.barInPhrase % 8
   if (m.first || barIn8 === 0) {
-    compPhraseBase = (mode === 'ballad' ? 56.5 : 58.5) + (rand() + rand() - 1) * 3.0 + (m.role === 'head' ? 1 : 0)
-    compPhraseDir = (rand() < .7 ? 1 : -1) * (1.5 + rand() * 2.5)
+    compPhraseBase = RHYTHM_TUNING.center - (mode === 'ballad' ? 2 : 0) + (rand() + rand() - 1) * RHYTHM_TUNING.centerVar + (m.role === 'head' ? 1 : 0)
+    compPhraseDir = (rand() < .7 ? 1 : -1) * (1.5 + rand() * 2.5) * RHYTHM_TUNING.arch
   }
   const arch = Math.sin((barIn8 / 7) * Math.PI)
   const targetCenter = compPhraseBase + arch * compPhraseDir
   compCenter = compCenter * .55 + targetCenter * .45
-  compTop = Math.min(mode === 'ballad' ? 71 : 74, compCenter + 8)
+  compTop = Math.min(RHYTHM_TUNING.topCap - (mode === 'ballad' ? 3 : 0), compCenter + 8)
   compTie = false
   compTieUntil = 0
   compAnticipation = ''
@@ -811,7 +819,9 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     // Acoustic sustain pedal behavior: MIDI transcriptions capture key-release, whereas real accompanists
     // hold chords warmly with the pedal whenever space opens ahead so a soloist has a harmonic cushion to play over.
     const nextIsClose = hits[i + 1] !== undefined && hits[i + 1] - t <= .90
-    if (mode === 'ballad') {
+    if (mode !== 'ballad' && rand() >= RHYTHM_TUNING.warm) {
+      // keep the pianist's own length
+    } else if (mode === 'ballad') {
       if (avail >= .75) length = Math.max(length, avail * (.80 + rand() * .15))
       else length = Math.max(length, Math.min(avail, .38 + rand() * .14))
     } else if (!nextIsClose && avail >= .75) {
@@ -845,7 +855,7 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
         : mode === 'waltz' ? (gapSinceLast <= 1.6 ? .28 : .10)
           : mode === 'ballad' ? (gapSinceLast <= 1.6 ? .16 : .05)
             : (gapSinceLast <= 1.1 ? .32 : gapSinceLast <= 2.2 ? .14 : .04)
-    const maxTop = mode === 'ballad' ? 73 : 77
+    const maxTop = RHYTHM_TUNING.maxTop - (mode === 'ballad' ? 4 : 0)
     const holdShape = same && prevVoicing && prevVoicing[prevVoicing.length - 1] <= maxTop && rand() < holdProb * (RHYTHM_TUNING.corpus ? CORPUS_TUNING.hold : 1)
     sameHoldStreak = holdShape ? sameHoldStreak + 1 : 0
     const voiceCtx = { prevChord: compPrevChord, sameGap: gapSinceLast, maxTop }
@@ -865,10 +875,10 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     const isShortPickup = d < .40 && nextHitGap <= 1.05 && !push
     const arrivalBoost = prevWasPickup && gapSinceLast <= 1.5 ? .038 : 0
     prevWasPickup = isShortPickup
-    const accentBoost = ((m.first && t < .1) || push ? .034 : 0) + arrivalBoost - (isShortPickup ? .026 : 0)
+    const accentBoost = (((m.first && t < .1) || push ? .034 : 0) + arrivalBoost - (isShortPickup ? .026 : 0)) * RHYTHM_TUNING.accent
     compVel = Math.max(-.08, Math.min(.09, compVel * .70 + (rand() + rand() - 1) * .042))
     const slotIdx = (Math.floor(t) * 2 + (up ? 1 : 0)) & 7
-    const slotVel = compFromCorpus && mode === 'swing' ? CORPUS_SLOT_VEL[slotIdx] * .85 : (up ? .012 : 0)
+    const slotVel = compFromCorpus && mode === 'swing' ? CORPUS_SLOT_VEL[slotIdx] * RHYTHM_TUNING.slotVel : (up ? .012 : 0)
     const velBase = mode === 'ballad' ? .37 : mode === 'bossa' ? .42 : .42
     const phraseArchVel = arch * .026
     const micro = (rand() - .5) * .032

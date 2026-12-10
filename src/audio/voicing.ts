@@ -459,13 +459,14 @@ function corpusShapes(c: Chord, next: Chord | null): CorpusRow[] {
   return out
 }
 
-// weights fitted against the multi-pillar v4 benchmark; the offline corpus scripts adjust them to compare settings
+// weights fitted against the v5 Turing-test scorer: real pianists move the top voice more than the v4 weights allowed,
+// so smoothing is lighter and an explicit leap penalty keeps the movement from turning into jumps
 export const CORPUS_TUNING = {
-  prior: 1.0, home: 0.62, low: 0.25, anchor: 0.03, octNoise: 0.50,
-  octTopMove: 0.48, octLowMove: 0.28, lead: 0.14,
-  shapeTopMove: 0.52, shapeLowMove: 0.25, shapeLead: 0.12, shapeHome: 0.45, shapeAnchor: 0.03,
-  guideTone: 0.80, sameOverlap: 0.45, cliff: 0.25, sizeJump: 0.25, colorLock: 6.0,
-  sizePmi: 0.85, same: 1.35, noise: 0.92, minLow: 40, hold: 0.40, rich: 2,
+  prior: 0.67, home: 0.30, low: 0.25, anchor: 0.03, octNoise: 1.26,
+  octTopMove: 0.12, octLowMove: 0.28, lead: 0.23,
+  shapeTopMove: 0.32, shapeLowMove: 0.25, shapeLead: 0.12, shapeHome: 0.68, shapeAnchor: 0.03,
+  guideTone: 0.38, sameOverlap: 0.45, cliff: 0.06, sizeJump: 0.24, colorLock: 6.0,
+  sizePmi: 0.83, same: 1.35, noise: 1.05, minLow: 40, hold: 0.15, rich: 2, leap: 2.33,
 }
 
 export interface CorpusVoiceCtx {
@@ -637,6 +638,8 @@ export function corpusVoice(
         if (dt > topLim) cliffPen += T.cliff * (dt - topLim)
         if (dl > loLim) cliffPen += 0.7 * T.cliff * (dl - loLim)
         if (dc > 4.5) cliffPen += 0.8 * T.cliff * (dc - 4.5)
+        // a leap a listener hears as a jump: the top or bottom voice moving more than a fifth on the same chord, a big register shift on a change
+        if (vary ? dt > 7 || dl > 8 : dt > 9 || dc > 7) cliffPen += T.leap
 
         // Symmetric voice-leading EMD + exact note overlap
         for (let j = 0; j < prevLen; j++) prevMinD[j] = 99

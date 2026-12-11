@@ -41,6 +41,7 @@ test('open diagrams include the named extensions, suspensions and slash bass', (
   }
   expect(pianoNotes({ root: 'C', quality: '-11' }).map((n) => n % 12)).toContain(5)
   expect(chordIntervals('sus2').sort()).toEqual([0, 2, 7])
+  expect(pianoNotes({ root: 'C', quality: 'sus2' }).map((n) => n % 12).sort()).toEqual([0, 2, 7])
   expect(chordIntervals('7sus2').sort((a, b) => a - b)).toEqual([0, 2, 7, 10])
 })
 
@@ -88,7 +89,7 @@ describe('jazz guitar voicings', () => {
       // (a) chord tones only (the slash bass too)
       for (const x of rels) if (!intervals.includes(x) && (x + root) % 12 !== bass) bad.push(`${name}: ${x} is not a chord tone`)
       // (b) the 3rd (or the sus 4th), the 7th or the 6th, an altered 5th, and one alteration of an alt chord
-      const third = t.third ?? (t.sus ? 5 : null)
+      const third = t.third ?? t.sus
       const seventh = t.seventh ?? (intervals.includes(9) ? 9 : null)
       for (const x of [third, seventh]) if (x !== null && !rels.has(x)) bad.push(`${name}: no ${x}`)
       if (/alt/.test(c.quality)) {

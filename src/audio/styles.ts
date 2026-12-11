@@ -256,7 +256,7 @@ let bassPlan: number | null = null // the note the last line was heading for
 function bassScale(c: Chord): { tones: number[]; scale: number[] } {
   const t = chordTones(c.quality)
   if (t.fifth === 6 && t.seventh !== 10 && t.third === 3) return { tones: [0, 3, 6, c.quality.startsWith('o^') ? 11 : 9], scale: [0, 2, 3, 5, 6, 8, 9, 11] }
-  const third = t.third ?? 5
+  const third = t.third ?? t.sus ?? 5
   const seventh = t.seventh ?? (t.fifth === 8 || (t.third === 3 && !t.tensions.includes(9)) ? 10 : 9)
   const halfDim = t.fifth === 6 && t.seventh === 10 && t.third === 3
   const second = t.tensions.includes(1) || halfDim ? 1 : t.tensions.includes(3) && t.third === 4 ? 3 : 2

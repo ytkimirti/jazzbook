@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { Song } from '../lib/ireal'
 import { mergePrefs } from '../state/store'
-import { barPosition, buildPerformance, effectiveTempo, formOrder, DEFAULT_SETTINGS, MAX_PRACTICE_TEMPO, MIN_PRACTICE_TEMPO, practiceTempoAt, practiceTempoRamp, type PlaySettings, type Visual } from './engine'
+import { barPosition, buildPerformance, effectiveTempo, formOrder, Player, DEFAULT_SETTINGS, MAX_PRACTICE_TEMPO, MIN_PRACTICE_TEMPO, practiceTempoAt, practiceTempoRamp, type PlaySettings, type Visual } from './engine'
 
 const lib = (await Bun.file(new URL('../../public/data/library.json', import.meta.url)).json()) as {
   songs: [string, string, string, string, number, string, string, number, number, string][]
@@ -31,6 +31,20 @@ test('practice tempo input edits the currently heard tempo', () => {
     }
   }
   expect(effectiveTempo({ ...song, bpm: -120 }, { ...DEFAULT_SETTINGS, tempo: -100 })).toBeGreaterThan(0)
+})
+test('a practice edit on a single-bar chorus stays in the selected key and tempo', () => {
+  const chart = { ...song, music: '[C   Z' }
+  const s = { ...DEFAULT_SETTINGS, practiceTranspose: 2, practiceTempo: 10, countIn: 'off' as const }
+  const player = new Player()
+  player.playing = true
+  player.last = buildPerformance(chart, s, 1).visuals[0]
+  player.play = async (_, next, start, pass) => {
+    player.last = buildPerformance(chart, next, start, pass).visuals[0]
+  }
+  for (const patch of [{ transpose: 5 }, { tempo: 140 }]) {
+    player.restart(chart, { ...s, ...patch }, patch)
+    expect(player.last?.chorus).toBe(1)
+  }
 })
 test('half-length bars cue every chord, including repeats', () => {
   const perf = buildPerformance({ ...song, music: '[C,D,E,F|x   Z' }, { ...DEFAULT_SETTINGS, repeats: 1, barLength: 0.5 })

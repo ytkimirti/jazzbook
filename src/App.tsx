@@ -76,11 +76,11 @@ function routeHash(r: Route): string {
   return s ? '#' + s : '#'
 }
 
-function useRoute(dirty: { current: boolean }): [Route, (r: Partial<Route>, replace?: boolean) => void] {
+function useRoute(dirty: { current: boolean | 'saving' }): [Route, (r: Partial<Route>, replace?: boolean) => void] {
   const [route, setRoute] = useState(parseHash)
   useEffect(() => {
     const h = (event: HashChangeEvent) => {
-      if (dirty.current && !confirm('Discard your changes?')) {
+      if (dirty.current === 'saving' || (dirty.current && !confirm('Discard your changes?'))) {
         history.pushState({ app: true, edit: true }, '', event.oldURL)
         return
       }
@@ -136,7 +136,7 @@ export default function App() {
   const prefs = useStore((s) => s.prefs)
   const builtinPlaylists = useStore((s) => s.builtinPlaylists)
   const saveError = useStore((s) => s.saveError)
-  const dirty = useRef(false)
+  const dirty = useRef<boolean | 'saving'>(false)
   const [route, go] = useRoute(dirty)
   // Back and Forward can revisit the same hash with a different draft.
   const currentRoute = useRef(route)
@@ -375,7 +375,7 @@ export default function App() {
       if (Object.keys(sp).length) setSongPrefs(song.id, sp)
       if (Object.keys(gp).length) setPrefs((p) => ({ ...p, play: { ...p.play, ...gp } }))
       const next = { ...settings, ...patch }
-      if (rebuild) player.restart(song, next, patch.tempo !== undefined)
+      if (rebuild) player.restart(song, next, patch)
       else player.applyMix(next)
     },
     [song, settings],

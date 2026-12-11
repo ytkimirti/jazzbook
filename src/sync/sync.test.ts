@@ -1243,17 +1243,20 @@ describe('R2: synced data deleted and uploaded again elsewhere', () => {
     sameData(b, c)
   })
 
-  test('a reset drops old deletions before merging recovered songs', async () => {
+  for (const pending of [false, true]) test(`a reset drops ${pending ? 'pending' : 'synced'} deletions before merging recovered songs`, async () => {
     const { world, server } = setup()
     const saved = { ...emptyUser(), songs: { u1: song('u1', 'Recovered') }, edited: { u1: 100 } }
     const a = await signedIn(world, server, 'A', saved)
     await a.sync()
-    a.edit((u) => ({ ...u, songs: {} }))
-    await a.sync()
+    if (!pending) {
+      a.edit((u) => ({ ...u, songs: {} }))
+      await a.sync()
+    }
     await server.call('A', 'DELETE', '/api/sync')
     const b = await signedIn(world, server, 'A', saved)
     await b.sync()
     await expect(a.sync()).rejects.toBeInstanceOf(SyncReset)
+    if (pending) a.editLater((u) => ({ ...u, songs: {} }))
     a.engine.restart()
     await a.sync()
     expect(server.data('A')['s:u1']).toEqual(saved.songs.u1)

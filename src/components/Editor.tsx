@@ -9,7 +9,7 @@ import { ChartView } from './ChartView'
 interface Props {
   song: Song
   onSave: (s: Song, original: Song) => Promise<void>
-  dirtyRef: { current: boolean }
+  dirtyRef: { current: boolean | 'saving' }
   onCancel: () => void
   notation: 'symbols' | 'text'
   spelling: Spelling
@@ -84,8 +84,14 @@ export function Editor({ song: initial, dirtyRef, onSave, onCancel, notation, sp
     if (saving || invalidTempo || errors.length) return
     const music = text === initialText && song.music ? song.music : preview.music
     const next = { ...song, ...meta, title: meta.title.trim() || 'Untitled', music }
+    dirtyRef.current = 'saving'
     setSaving(true)
-    try { await onSave(next, song) } finally { setSaving(false) }
+    try {
+      await onSave(next, song)
+    } finally {
+      if (dirtyRef.current === 'saving') dirtyRef.current = dirty
+      setSaving(false)
+    }
   }
 
   const insert = (s: string, chord = false) => {

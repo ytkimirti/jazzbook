@@ -202,12 +202,12 @@ export interface ChordTones {
   fifth: number // 6, 7, 8
   seventh: number | null // 9 (dim7), 10, 11
   tensions: number[] // 9ths, 11ths, 13ths (as 13..21 range intervals mod 12 above root, e.g. 14 = 9)
-  sus: boolean
+  sus: 2 | 5 | null // suspended second or fourth, in semitones
 }
 
 export function chordTones(quality: string): ChordTones {
   let q = quality.replace(/\*[^*]*\*/g, '')
-  const t: ChordTones = { third: 4, fifth: 7, seventh: null, tensions: [], sus: false }
+  const t: ChordTones = { third: 4, fifth: 7, seventh: null, tensions: [], sus: null }
   const minor = q.startsWith('-')
   if (minor) {
     t.third = 3
@@ -228,9 +228,9 @@ export function chordTones(quality: string): ChordTones {
     q = q.slice(1)
   }
   if (q.includes('sus')) {
-    t.sus = true
+    t.sus = q.includes('sus2') ? 2 : 5
     t.third = null
-    t.tensions.push(q.includes('sus2') ? 2 : 5)
+    t.tensions.push(t.sus)
     if (q.includes('add3')) t.third = 4
   }
   if (q.startsWith('5')) {
@@ -307,7 +307,7 @@ export function voiceChord(c: Chord, prev: number[] | null, rich = false): numbe
     return [r, r + 7, r + 12]
   }
   const pcs: number[] = []
-  const third = t.third ?? (c.quality.includes('sus2') ? 2 : 5)
+  const third = t.third ?? t.sus ?? 5
   pcs.push(third)
   if (t.seventh !== null) pcs.push(t.seventh)
   else if (t.tensions.includes(9)) pcs.push(9)

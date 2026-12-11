@@ -360,6 +360,8 @@ export class SyncEngine {
 
   /** After a SyncReset, the user agreed: upload everything on this device to the account (merged with whatever it has now). */
   restart() {
+    // Include edits made while the reset prompt was open, before the next deferred diff.
+    this.diff()
     const sh = this.shadow
     sh.rev = 0
     sh.epoch = undefined

@@ -1142,14 +1142,15 @@ export class Player {
   }
 
   /** restart from the current position with new settings */
-  restart(song: Song, s: PlaySettings, tempoEdited = false) {
+  restart(song: Song, s: PlaySettings, patch: Partial<PlaySettings>) {
     if (!this.playing) return
     const last = this.last
     // A manual tempo becomes the new starting point, even many passes into a ramp.
     // Resume this bar so crossing a loop boundary cannot immediately add another step.
-    const rebase = tempoEdited && s.practiceTempo > 0
+    const rebase = patch.tempo !== undefined && s.practiceTempo > 0
     if (rebase) this.tempoOrigin = last?.chorus ?? 0
-    const advance = rebase ? 0 : 1
+    const keepBar = rebase || (patch.transpose !== undefined && s.practiceTranspose !== 0)
+    const advance = keepBar ? 0 : 1
     if (s.loop && last?.loop && last.measure >= 0) {
       // keep the pass count (and so the practice tempo and key) where it was
       const lo = Math.min(s.loop[0], s.loop[1])
@@ -1157,7 +1158,7 @@ export class Player {
       return
     }
     const pos = last && last.order >= 0 ? last.order + advance : 0
-    void this.play(song, { ...s, countIn: 'off', intro: pos === 0 && !rebase ? s.intro : false }, pos)
+    void this.play(song, { ...s, countIn: 'off', intro: pos === 0 && !keepBar ? s.intro : false }, pos)
   }
 
   stop(emit = true) {

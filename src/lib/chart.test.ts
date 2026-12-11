@@ -61,7 +61,8 @@ describe('beats', () => {
   test('editor rejects unrepresentable meters and keeps fermatas and suspensions', () => {
     for (const meter of ['11/8', '1/2']) expect(textToCells(meter + ' C |').errors).toContain(meter)
     expect(chordsPlayed('c | f | g | c |')).toBe('C F G C')
-    const bar = measuresOf(serialize('12/8 Csus2 C7sus2 f |'))[0]
+    expect(chordsPlayed('c f g c |')).toBe('CFGC')
+    const bar = measuresOf(serialize('12/8 Csus2 C7sus2 fermata |'))[0]
     expect(bar.beats).toBe(6)
     expect(bar.fermata).toBe(true)
     expect(bar.chords.map((c) => c.chord?.quality)).toEqual(['sus2', '7sus2'])

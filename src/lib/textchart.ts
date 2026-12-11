@@ -153,7 +153,7 @@ export function textToCells(text: string): { cells: Cell[]; errors: string[] } {
       }
       else if (tok === 'Q' || tok === 'coda' || tok === 'Coda') cur.coda = true
       else if (tok === 'S' || tok === 'segno' || tok === 'Segno') cur.segno = true
-      else if (tok === 'fermata' || (tok === 'f' && cur.slots.length > 0)) cur.fermata = true
+      else if (tok === 'fermata') cur.fermata = true
       else if (tok === 'END') cur.end = true
       else if (/^\d+x$/.test(tok) && !cur.slots.length && !cur.sym && measures.length && measures[measures.length - 1].close === '}') {
         const prev = measures[measures.length - 1]

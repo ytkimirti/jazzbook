@@ -1,6 +1,6 @@
 import { flushSync } from 'react-dom'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { DEFAULT_SETTINGS, formOrder, player, type PlaySettings } from './audio/engine'
+import { barPosition, DEFAULT_SETTINGS, formOrder, player, type PlaySettings } from './audio/engine'
 import { resolveStyle } from './audio/engine'
 import { AccountSettings } from './components/AccountSettings'
 import { ChartView } from './components/ChartView'
@@ -41,6 +41,7 @@ import {
   restoreSong,
   revertSong,
   saveSong,
+  SongConflict,
   songById,
   playlistName,
   restorePlaylistSongs,
@@ -137,6 +138,9 @@ export default function App() {
   const saveError = useStore((s) => s.saveError)
   const dirty = useRef(false)
   const [route, go] = useRoute(dirty)
+  // Back and Forward can revisit the same hash with a different draft.
+  const currentRoute = useRef(route)
+  currentRoute.current = route
   const [query, setQuery] = useState('')
   const queryRef = useRef(query)
   queryRef.current = query
@@ -371,7 +375,7 @@ export default function App() {
       if (Object.keys(sp).length) setSongPrefs(song.id, sp)
       if (Object.keys(gp).length) setPrefs((p) => ({ ...p, play: { ...p.play, ...gp } }))
       const next = { ...settings, ...patch }
-      if (rebuild) player.restart(song, next)
+      if (rebuild) player.restart(song, next, patch.tempo !== undefined)
       else player.applyMix(next)
     },
     [song, settings],
@@ -381,7 +385,7 @@ export default function App() {
     (from?: number) => {
       if (!song) return
       // jumping to a bar goes straight there, without the intro
-      void player.play(song, from !== undefined ? { ...settings, intro: false } : settings, from ?? 0)
+      void player.play(song, from !== undefined ? { ...settings, intro: false, countIn: 'off' } : settings, from ?? 0)
     },
     [song, settings],
   )
@@ -534,10 +538,10 @@ export default function App() {
       if (!song) return
       const mi = measures.findIndex((m) => cell >= m.cellStart && cell < m.cellEnd)
       if (mi < 0) return
-      const pos = order.findIndex((o) => o.measure === mi)
+      const pos = barPosition(measures, order, settings.repeats, mi, visual)
       if (pos >= 0 && ps.playing) play(pos)
     },
-    [song, measures, order, ps.playing, play],
+    [song, measures, order, settings.repeats, visual, ps.playing, play],
   )
 
   const measureOf = useCallback(
@@ -607,7 +611,7 @@ export default function App() {
             setToast('Could not save the copy. Check device storage.')
             return
           }
-          go({ song: id })
+          if (currentRoute.current === route) go({ song: id })
         },
       },
     )
@@ -1223,13 +1227,22 @@ export default function App() {
               else go({ edit: false, song: route.song === 'new' ? null : route.song }, true)
             }}
             onSave={async (s, original) => {
-              try {
-                await saveSong(s, original)
-              } catch {
-                setToast('Could not save. Check device storage and try again.')
-                return
+              let expected = original
+              for (;;) {
+                try {
+                  await saveSong(s, original, expected)
+                  break
+                } catch (error) {
+                  if (currentRoute.current !== route) return
+                  if (!(error instanceof SongConflict)) {
+                    setToast('Could not save. Check device storage and try again.')
+                    return
+                  }
+                  if (!confirm('This chart changed elsewhere. Overwrite the conflicting edits?')) return
+                  expected = error.current
+                }
               }
-              if (parseHash().song !== route.song || !parseHash().edit) return
+              if (currentRoute.current !== route || !parseHash().edit) return
               dirty.current = false
               if (route.song !== 'new' && history.state?.app && history.state?.edit) history.back()
               else go({ song: s.id, edit: false }, true)

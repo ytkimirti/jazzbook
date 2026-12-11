@@ -339,11 +339,22 @@ async function load() {
 
 // ---- actions ----
 
-export function saveSong(song: Song, original?: Song) {
+export class SongConflict extends Error {
+  current: Song
+  constructor(current: Song) {
+    super('This chart changed elsewhere.')
+    this.current = current
+  }
+}
+
+export function saveSong(song: Song, original?: Song, expected = original) {
   const now = Date.now()
   const changes = Object.fromEntries(Object.entries(song).filter(([k, v]) => !original || original[k as keyof Song] !== v))
   const edit = (u: UserData) => {
     const current = u.songs[song.id] ?? state.builtin.find((s) => s.id === song.id)
+    // Check inside the transaction, even if the other tab's notification hasn't arrived.
+    if (expected && current && (Object.keys(changes) as (keyof Song)[]).some((key) =>
+      current[key] !== expected[key] && current[key] !== song[key])) throw new SongConflict(current)
     const saved = original && current ? { ...current, ...changes } : song
     return {
       ...u,

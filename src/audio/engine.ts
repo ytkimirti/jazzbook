@@ -122,7 +122,7 @@ export function resolveStyle(song: Song, s: PlaySettings): StyleDef {
 }
 
 export function effectiveTempo(song: Song, s: PlaySettings): number {
-  return s.tempo || song.bpm || resolveStyle(song, s).tempo
+  return [s.tempo, song.bpm].find((v) => Number.isFinite(v) && v > 0) ?? resolveStyle(song, s).tempo
 }
 
 /**
@@ -130,19 +130,20 @@ export function effectiveTempo(song: Song, s: PlaySettings): number {
  * A loop is built a couple of minutes at a time, starting at pass `firstPass`; the player
  * appends the next block before this one runs out.
  */
-export function buildPerformance(song: Song, s: PlaySettings, startAt = 0, firstPass = 0): Performance {
+export function buildPerformance(song: Song, s: PlaySettings, startAt = 0, firstPass = 0, tempoOrigin = 0): Performance {
   const style = resolveStyle(song, s)
   const measures = buildMeasures(parseMusic(song.music)).map((m) => ({ ...m, beats: m.beats * s.barLength }))
   // rescale chord positions for bar length
   for (const m of measures) m.chords = m.chords.map((c) => ({ ...c, beat: c.beat * s.barLength, beats: c.beats * s.barLength }))
   const baseTempo = effectiveTempo(song, s)
+  const tempoAt = (chorus: number) => practiceTempoAt(baseTempo, s, Math.max(0, chorus - tempoOrigin))
   const forever = !s.loop && s.repeats <= 0
   // the play-order index of order[0]: a block of an endless performance starts further into it
   let base = 0
   let order: { measure: number; chorus: number }[]
-  if (s.loop) order = loopOrder(measures, s.loop, practiceTempoAt(baseTempo, s, firstPass), firstPass)
+  if (s.loop) order = loopOrder(measures, s.loop, tempoAt(firstPass), firstPass)
   else if (forever) {
-    const blk = foreverBlock(measures, firstPass, startAt, (c) => practiceTempoAt(baseTempo, s, c))
+    const blk = foreverBlock(measures, firstPass, startAt, tempoAt)
     order = blk.order
     base = blk.base
     startAt = blk.startAt
@@ -241,14 +242,16 @@ export function buildPerformance(song: Song, s: PlaySettings, startAt = 0, first
   let time = 0.05
   // count-in
   const firstM = measures[slots[0]?.measure ?? 0]
-  const beatsPerBar = firstM ? Math.max(2, Math.round(firstM.beats)) : 4
+  const quarters = firstM?.beats || 4
+  const countStep = Number.isInteger(quarters) ? 1 : Number.isInteger(quarters * 2) ? 0.5 : 0.25
+  const beatsPerBar = quarters / countStep
   const ciBars = s.countIn === 'off' ? 0 : Number(s.countIn)
-  const startTempo = practiceTempoAt(baseTempo, s, slots[0]?.chorus ?? 0)
+  const startTempo = tempoAt(slots[0]?.chorus ?? 0)
   const spbStart = 60 / startTempo
   for (let b = 0; b < ciBars * beatsPerBar; b++) {
     if (countInClick(ciBars, beatsPerBar, b)) events.push(click(s, time, b % beatsPerBar === 0, b, 1))
     visuals.push({ time, order: -1, measure: -1, cell: null, chorus: 0, transpose: s.transpose, tempo: startTempo, beat: b, loop: !!s.loop })
-    time += spbStart
+    time += spbStart * countStep
   }
   const emit = (notes: ReturnType<typeof generate>['notes'], drums: ReturnType<typeof generate>['drums'], at: number, spb: number) => {
     for (const n of notes) {
@@ -286,7 +289,7 @@ export function buildPerformance(song: Song, s: PlaySettings, startAt = 0, first
     const { measure: mi, chorus, k } = slot
     const nextSlot = slots[i + 1]
     const m = measures[mi]
-    const tempo = practiceTempoAt(baseTempo, s, chorus)
+    const tempo = tempoAt(chorus)
     const spb = 60 / tempo
     const transpose = s.transpose + practiceShift(s.practiceTranspose, chorus)
     const sharps = useSharps(keyAt(transpose))
@@ -426,8 +429,10 @@ export function buildPerformance(song: Song, s: PlaySettings, startAt = 0, first
         for (let t = pulse; t < bar - 1e-6; t += 2 * pulse) events.push(click(s, time + (o + t) * spb, false, Math.round(t / pulse), METRONOME_VEL))
       }
     } else if (s.metronome) for (let b = 0; b < m.beats; b++) events.push(click(s, time + b * spb, b === 0, b, METRONOME_VEL))
-    // visuals: one per beat, with active chord cell (only chords written in this measure)
-    for (let b = 0; b < Math.ceil(m.beats); b++) {
+    // Keep beat cues and also follow changes between beats, including % bars.
+    const cues = new Set(chords.map((c) => c.beat).filter((b) => b < m.beats))
+    for (let b = 0; b < m.beats; b++) cues.add(b)
+    for (const b of [...cues].sort((a, b) => a - b)) {
       let cell: number | null = null
       for (const c of m.chords) if (c.beat <= b + 1e-6) cell = c.cell
       const v: Visual = { time: time + b * spb, order: slot.intro ? -1 : base + k, measure: mi, cell, chorus, transpose, tempo, beat: b, loop: !!s.loop }
@@ -503,6 +508,25 @@ function foreverBlock(measures: Measure[], firstPass: number, startAt: number, t
 /** the play order the chart follows: `repeats` choruses, or for an endless performance enough of them to never run out */
 export function formOrder(measures: Measure[], repeats: number): { measure: number; chorus: number }[] {
   return playOrder(measures, repeats > 0 ? repeats : 200)
+}
+
+/** Seek to the nearest occurrence of a bar, staying in the current chorus when possible. */
+export function barPosition(measures: Measure[], order: { measure: number; chorus: number }[], repeats: number, measure: number, visual: Visual | null) {
+  const chorus = visual?.chorus ?? 0
+  const here = visual?.order ?? 0
+  let best = -1
+  const consider = (pos: number) => {
+    if (best < 0 || Math.abs(pos - here) < Math.abs(best - here)) best = pos
+  }
+  if (repeats <= 0) {
+    const first = expandForm(measures, { first: true, last: false })
+    const form = chorus ? expandForm(measures, { first: false, last: false }) : first
+    const start = chorus ? first.length + (chorus - 1) * form.length : 0
+    form.forEach((mi, i) => { if (mi === measure) consider(start + i) })
+    return best >= 0 ? best : first.indexOf(measure)
+  }
+  order.forEach((o, i) => { if (o.chorus === chorus && o.measure === measure) consider(i) })
+  return best >= 0 ? best : order.findIndex((o) => o.measure === measure)
 }
 
 const ROLL: Record<string, number> = { guitar: 0.012, piano: 0.003, epiano: 0.002, vibes: 0.002 }
@@ -954,6 +978,7 @@ export class Player {
   song: Song | null = null
   settings: PlaySettings = DEFAULT_SETTINGS
   private token = 0
+  private tempoOrigin = 0
   private onHide: (() => void) | null = null
   private scheduledNotes: Extract<Ev, { kind: 'note' }>[] = []
 
@@ -987,6 +1012,8 @@ export class Player {
   }
 
   async play(song: Song, s: PlaySettings, startAt = 0, firstPass = 0) {
+    const loopChanged = this.settings.loop?.[0] !== s.loop?.[0] || this.settings.loop?.[1] !== s.loop?.[1]
+    if (!this.playing || this.song?.id !== song.id || loopChanged) this.tempoOrigin = 0
     this.stop(false)
     const token = ++this.token
     const ctx = this.ensureCtx()
@@ -999,7 +1026,7 @@ export class Player {
     this.song = song
     this.settings = s
     if (startAt === 0 && firstPass === 0) newKeySeed()
-    const perf = buildPerformance(song, s, startAt, firstPass)
+    const perf = buildPerformance(song, s, startAt, firstPass, this.tempoOrigin)
     this.loading = true
     this.playing = true
     this.emit()
@@ -1013,7 +1040,7 @@ export class Player {
     }
     if (token !== this.token) return
     this.loading = false
-    this.graph = buildGraph(ctx, s, this.bus ?? ctx.destination)
+    this.graph = buildGraph(ctx, this.settings, this.bus ?? ctx.destination)
     this.perf = perf
     // the bus compressor settles once per context, the first time something plays
     this.startTime = Math.max(ctx.currentTime + 0.1, busCompressor(ctx, this.bus ?? ctx.destination).ready - 0.05)
@@ -1054,7 +1081,7 @@ export class Player {
   private extendLoop() {
     const p = this.perf
     if (!p || p.nextPass === undefined || !this.song) return
-    const next = buildPerformance(this.song, { ...this.settings, countIn: 'off' }, 0, p.nextPass)
+    const next = buildPerformance(this.song, { ...this.settings, countIn: 'off' }, 0, p.nextPass, this.tempoOrigin)
     // every new event starts at or after p.end, so the arrays stay in time order
     const shift = p.end - 0.05
     for (const e of next.events) p.events.push({ ...e, time: e.time + shift })
@@ -1115,17 +1142,22 @@ export class Player {
   }
 
   /** restart from the current position with new settings */
-  restart(song: Song, s: PlaySettings) {
+  restart(song: Song, s: PlaySettings, tempoEdited = false) {
     if (!this.playing) return
     const last = this.last
+    // A manual tempo becomes the new starting point, even many passes into a ramp.
+    // Resume this bar so crossing a loop boundary cannot immediately add another step.
+    const rebase = tempoEdited && s.practiceTempo > 0
+    if (rebase) this.tempoOrigin = last?.chorus ?? 0
+    const advance = rebase ? 0 : 1
     if (s.loop && last?.loop && last.measure >= 0) {
       // keep the pass count (and so the practice tempo and key) where it was
       const lo = Math.min(s.loop[0], s.loop[1])
-      void this.play(song, { ...s, countIn: 'off' }, last.measure - lo + 1, last.chorus)
+      void this.play(song, { ...s, countIn: 'off' }, last.measure - lo + advance, last.chorus)
       return
     }
-    const pos = last && last.order >= 0 ? last.order + 1 : 0
-    void this.play(song, { ...s, countIn: 'off', intro: pos === 0 ? s.intro : false }, pos)
+    const pos = last && last.order >= 0 ? last.order + advance : 0
+    void this.play(song, { ...s, countIn: 'off', intro: pos === 0 && !rebase ? s.intro : false }, pos)
   }
 
   stop(emit = true) {
@@ -1239,14 +1271,16 @@ export function renderMidi(song: Song, s: PlaySettings): Blob {
   const progs = new Map<number, number>()
   for (const e of perf.events) {
     if (e.kind === 'note') {
+      const level = s.volumes[e.track] * s.master
+      if (level <= 0) continue
       const ch = chanOf[e.track]
       progs.set(ch, GM_PROGRAM[e.inst] ?? 0)
-      const v = Math.max(1, Math.min(127, Math.round(e.vel * 110)))
+      const v = Math.max(1, Math.min(127, Math.round(e.vel * 110 * level)))
       raws.push({ tick: toTicks(e.time), data: [0x90 | ch, e.midi, v] })
       raws.push({ tick: toTicks(e.time + e.dur), data: [0x80 | ch, e.midi, 0] })
     } else {
       // metronome clicks follow the count-in volume (played live through the click bus gain)
-      const level = e.click ? clickLevel(s.countInVolume) : 1
+      const level = (e.click ? clickLevel(s.countInVolume) : s.volumes.drums) * s.master
       if (level <= 0) continue
       const n = GM_DRUM[e.drum] ?? 76
       raws.push({ tick: toTicks(e.time), data: [0x99, n, Math.max(1, Math.min(127, Math.round(e.vel * 110 * level)))] })

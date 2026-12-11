@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { Song } from '../lib/ireal'
 import { mergePrefs } from '../state/store'
-import { buildPerformance, DEFAULT_SETTINGS, MAX_PRACTICE_TEMPO, MIN_PRACTICE_TEMPO, practiceTempoAt, practiceTempoRamp, type PlaySettings, type Visual } from './engine'
+import { barPosition, buildPerformance, effectiveTempo, formOrder, DEFAULT_SETTINGS, MAX_PRACTICE_TEMPO, MIN_PRACTICE_TEMPO, practiceTempoAt, practiceTempoRamp, type PlaySettings, type Visual } from './engine'
 
 const lib = (await Bun.file(new URL('../../public/data/library.json', import.meta.url)).json()) as {
   songs: [string, string, string, string, number, string, string, number, number, string][]
@@ -9,6 +9,33 @@ const lib = (await Bun.file(new URL('../../public/data/library.json', import.met
 const songs: Song[] = lib.songs.map((r) => ({ id: r[9], title: r[0], composer: r[1], style: r[2], key: r[3], transpose: r[4], music: r[5], groove: r[6], bpm: r[7], repeats: r[8] }))
 const byTitle = (t: string) => songs.find((s) => s.title === t)!
 const song = byTitle("Ain't She Sweet")
+
+test('seeking stays on the current pass, including late in endless practice', () => {
+  const chart = { ...song, music: '[C   |G   Z' }
+  for (const repeats of [3, 0]) {
+    const s = { ...DEFAULT_SETTINGS, repeats, practiceTranspose: 2, practiceTempo: 10 }
+    const pass = repeats ? 1 : 210
+    const perf = buildPerformance(chart, s, pass * 2)
+    const v = perf.visuals.find((v) => v.measure === 0)!
+    const pos = barPosition(perf.measures, formOrder(perf.measures, repeats), repeats, 1, v)
+    expect(pos).toBe(pass * 2 + 1)
+  }
+})
+test('practice tempo input edits the currently heard tempo', () => {
+  for (const practiceTempoMode of ['up', 'down', 'updown'] as const) {
+    const s = { ...DEFAULT_SETTINGS, practiceTempo: 10, practiceTempoMode }
+    for (const [pass, tempo] of [[1, 340], [8, 120], [20, 355]]) {
+      const perf = buildPerformance(song, { ...s, tempo, loop: [0, 0], countIn: 'off', practiceTempo: 20 }, 0, pass, pass)
+      expect(perf.visuals[0].tempo).toBe(tempo)
+      expect(perf.visuals.find((v) => v.chorus === pass + 1)?.tempo).toBe(practiceTempoAt(tempo, { ...s, practiceTempo: 20 }, 1))
+    }
+  }
+  expect(effectiveTempo({ ...song, bpm: -120 }, { ...DEFAULT_SETTINGS, tempo: -100 })).toBeGreaterThan(0)
+})
+test('half-length bars cue every chord, including repeats', () => {
+  const perf = buildPerformance({ ...song, music: '[C,D,E,F|x   Z' }, { ...DEFAULT_SETTINGS, repeats: 1, barLength: 0.5 })
+  for (const measure of [0, 1]) expect(perf.visuals.filter((v) => v.measure === measure).map((v) => v.beat)).toEqual([0, 0.5, 1, 1.5])
+})
 
 type Mode = PlaySettings['practiceTempoMode']
 const ramp = (mode: Mode, step: number, n: number, base = 120, up = 2) => Array.from({ length: n }, (_, c) => practiceTempoAt(base, { practiceTempo: step, practiceTempoMode: mode, practiceTempoUp: up }, c))

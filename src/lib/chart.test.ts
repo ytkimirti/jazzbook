@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { buildMeasures, extraGap, parseMusic, playOrder, serializeMusic, type Measure } from './chart'
+import { buildMeasures, extraGap, parseMusic, playOrder, resolvedChords, serializeMusic, type Measure } from './chart'
 import { useSharps } from './chords'
 import { encodeLink, parseLink, type Song } from './ireal'
 import { cellsToText, normalizeChord, textToCells } from './textchart'
@@ -44,12 +44,28 @@ describe('library', () => {
       const b = buildMeasures(textToCells(cellsToText(parseMusic(s.music))).cells)
       if (sig(a).join('|') !== sig(b).join('|')) bad++
     }
-    // known leftovers: custom chord text with spaces, one quoted shout
-    expect(bad).toBeLessThanOrEqual(3)
+    expect(bad).toBe(0)
   })
 })
 
 describe('beats', () => {
+  test('held bars and both halves of a repeat survive at the end of a chart', () => {
+    expect(measuresOf(serialize('C | / |'))).toHaveLength(2)
+    const pair = measuresOf(serialize('C | D | %% | . |'))
+    expect(pair).toHaveLength(4)
+    expect(resolvedChords(pair, 3)[0].chord?.root).toBe('D')
+    expect(playOrder(measuresOf(byTitle('Killer Joe').music), 1)).toHaveLength(32)
+    const chain = measuresOf(serialize('C D | ' + '% | '.repeat(12)))
+    expect(resolvedChords(chain, 12)).toEqual(chain[0].chords)
+  })
+  test('editor rejects unrepresentable meters and keeps fermatas and suspensions', () => {
+    for (const meter of ['11/8', '1/2']) expect(textToCells(meter + ' C |').errors).toContain(meter)
+    expect(chordsPlayed('c | f | g | c |')).toBe('C F G C')
+    const bar = measuresOf(serialize('12/8 Csus2 C7sus2 f |'))[0]
+    expect(bar.beats).toBe(6)
+    expect(bar.fermata).toBe(true)
+    expect(bar.chords.map((c) => c.chord?.quality)).toEqual(['sus2', '7sus2'])
+  })
   test('chord count decides durations', () => {
     const beats = (t: string) => measuresOf(serialize(t))[0].chords.map((c) => c.beats)
     expect(beats('C D |')).toEqual([2, 2])
@@ -61,6 +77,19 @@ describe('beats', () => {
 })
 
 describe('form', () => {
+  test('Aja takes the second ending before the solo, then repeats the coda eight times', () => {
+    const order = playOrder(measuresOf(byTitle('Aja').music), 1).map((o) => o.measure)
+    expect(order.filter((i) => i === 47)).toHaveLength(2)
+    expect(order.filter((i) => i === 67)).toHaveLength(2)
+    expect(order.slice(order.indexOf(63), order.indexOf(67))).toEqual([63, 64, 65, 66])
+    expect(order.slice(-16)).toEqual(Array(8).fill([85, 86]).flat())
+  })
+  test('numbered endings can cross sections and start another repeat', () => {
+    for (const [title, bars] of [['The Nearness Of You', 36], ['Luiza', 45], ['The Christmas Song', 34]] as const) {
+      expect(playOrder(measuresOf(byTitle(title).music), 1)).toHaveLength(bars)
+    }
+    expect(chordsPlayed('{ C | 1. D } { 2. E | F }')).toBe('C D C E F E F')
+  })
   test('three endings take one pass each', () => {
     expect(chordsPlayed('{ C | D | 1. E } 2. F } 3. G |]')).toBe('C D E C D F C D G')
   })

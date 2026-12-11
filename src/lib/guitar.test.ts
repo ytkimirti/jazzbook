@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { findFretting } from '../components/ChordDiagram'
+import { findFretting, pianoNotes } from '../components/ChordDiagram'
 import { mergePrefs } from '../state/store'
 import { parseMusic } from './chart'
 import { chordIntervals, chordTones, noteName, pitchClass, type Chord } from './chords'
@@ -27,6 +27,22 @@ const SETS = new Set(['0,2,3', '0,2,3,4', '0,2,3,4,5', '0,1,2,3', '0,1,2', '1,2,
 const ROOTLESS = new Set(['2,3,4,5', '1,2,3,4', '1,3,4,5'])
 let rootlessCount = 0
 let wide = 0
+
+test('open diagrams include the named extensions, suspensions and slash bass', () => {
+  for (const tuning of [GUITAR, [67, 60, 64, 69]]) {
+    for (const [quality, extension] of Object.entries({ '7#9': 3, '7b9': 1, '7#11': 6, '9': 2, '13': 9 })) {
+      const notes = frettedNotes(findFretting({ root: 'C', quality }, tuning)!, tuning)
+      expect(notes.map((n) => n % 12)).toContain(extension)
+    }
+  }
+  for (const chord of [{ root: 'C', quality: '', bass: 'D' }, { root: 'F', quality: '', bass: 'G' }]) {
+    const notes = frettedNotes(findFretting(chord, GUITAR)!, GUITAR)
+    for (const ns of [notes, pianoNotes(chord)]) expect(Math.min(...ns) % 12).toBe(pitchClass(chord.bass))
+  }
+  expect(pianoNotes({ root: 'C', quality: '-11' }).map((n) => n % 12)).toContain(5)
+  expect(chordIntervals('sus2').sort()).toEqual([0, 2, 7])
+  expect(chordIntervals('7sus2').sort((a, b) => a - b)).toEqual([0, 2, 7, 10])
+})
 
 describe('jazz guitar voicings', () => {
   test('the library has the qualities the voicings cover', () => {

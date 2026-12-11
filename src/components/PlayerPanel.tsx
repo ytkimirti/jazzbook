@@ -165,10 +165,14 @@ export function Transport({ song, settings, onChange, onPlay, onStop, playing, l
   const tempo = effectiveTempo(song, settings)
   // the key in the reader's written pitch, like the chart (the band plays concert pitch)
   const written = instrumentShift(useStore((s) => s.prefs.instrument))
-  const key = transposeKey(song.key || 'C', settings.transpose + written)
+  const shift = playing && visual ? visual.transpose - settings.transpose : 0
+  const key = transposeKey(song.key || 'C', settings.transpose + shift + written)
   const minor = keyRoot(song.key || 'C').minor
   const keys = minor ? MINOR_KEYS : MAJOR_KEYS
   const shownTempo = visual && playing ? Math.round(visual.tempo) : tempo
+  const setTempo = (v: number) => {
+    if (v !== shownTempo) onChange({ tempo: v }, true)
+  }
   return (
     <div className="transport">
       <div className="transport-buttons">
@@ -202,9 +206,9 @@ export function Transport({ song, settings, onChange, onPlay, onStop, playing, l
         </div>
         <div className="stepper">
           <span className="stepper-num">
-            <TempoInput value={shownTempo} onCommit={(v) => onChange({ tempo: v }, true)} />
+            <TempoInput value={shownTempo} onCommit={setTempo} />
           </span>
-          <UpDown up="Faster" down="Slower" onUp={() => onChange({ tempo: Math.min(400, tempo + 5) }, true)} onDown={() => onChange({ tempo: Math.max(20, tempo - 5) }, true)} />
+          <UpDown up="Faster" down="Slower" onUp={() => setTempo(Math.min(400, shownTempo + 5))} onDown={() => setTempo(Math.max(20, shownTempo - 5))} />
           <small>Tempo</small>
         </div>
         <label className="stepper key">
@@ -213,7 +217,7 @@ export function Transport({ song, settings, onChange, onPlay, onStop, playing, l
             value={keys.find((k) => keyRoot(k).pc === keyRoot(key).pc) ?? ''}
             onChange={(e) => {
               const target = e.target.value
-              let d = (((keyRoot(target).pc - written - keyRoot(song.key || 'C').pc) % 12) + 12) % 12
+              let d = (((keyRoot(target).pc - written - shift - keyRoot(song.key || 'C').pc) % 12) + 12) % 12
               if (d > 6) d -= 12
               onChange({ transpose: d }, true)
             }}

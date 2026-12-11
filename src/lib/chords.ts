@@ -230,7 +230,7 @@ export function chordTones(quality: string): ChordTones {
   if (q.includes('sus')) {
     t.sus = true
     t.third = null
-    t.tensions.push(5) // 4th
+    t.tensions.push(q.includes('sus2') ? 2 : 5)
     if (q.includes('add3')) t.third = 4
   }
   if (q.startsWith('5')) {
@@ -307,13 +307,13 @@ export function voiceChord(c: Chord, prev: number[] | null, rich = false): numbe
     return [r, r + 7, r + 12]
   }
   const pcs: number[] = []
-  const third = t.third ?? 5
+  const third = t.third ?? (c.quality.includes('sus2') ? 2 : 5)
   pcs.push(third)
   if (t.seventh !== null) pcs.push(t.seventh)
   else if (t.tensions.includes(9)) pcs.push(9)
   else pcs.push(t.fifth)
   // colour tones
-  const tens = t.tensions.filter((x) => x !== 5 || t.sus)
+  const tens = t.tensions
   if (tens.length) pcs.push(...tens.slice(0, rich ? 3 : 2))
   else if (t.seventh !== null) {
     // add natural extension for richness
@@ -323,7 +323,7 @@ export function voiceChord(c: Chord, prev: number[] | null, rich = false): numbe
     else pcs.push(t.fifth)
   } else pcs.push(0)
   if (t.fifth !== 7 && !pcs.includes(t.fifth)) pcs.push(t.fifth)
-  if (t.seventh === null && t.third !== null && !pcs.includes(0)) pcs.push(0)
+  if (t.seventh === null && !pcs.includes(0)) pcs.push(0)
   const set = [...new Set(pcs.map((x) => (x + root) % 12))]
   // place notes within the window around 52..74 (E3..D5), choosing a closest inversion
   const center = prev && prev.length ? prev.reduce((a, b) => a + b, 0) / prev.length : 62

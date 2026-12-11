@@ -317,15 +317,17 @@ export function buildMeasures(cells: Cell[]): Measure[] {
     void _e
     applyMarks(measures[measures.length - 1], rest)
   }
-  for (const m of measures) m.chords = slotDurations(m.chords, m.time)
-  // a trailing bar with nothing in it is layout leftover, not music
+  // Trim layout padding before collapsing slashes. The empty second bar
+  // of a two-bar repeat and bars made entirely of slashes both take time.
   while (measures.length > 1) {
     const m = measures[measures.length - 1]
+    if (measures[measures.length - 2].repeatSym === 'r') break
     if (m.chords.length || m.repeatSym || m.text || m.codaMark || m.segno || m.end) break
     measures.pop()
     const prev = measures[measures.length - 1]
     if (!prev.close && m.close) prev.close = m.close
   }
+  for (const m of measures) m.chords = slotDurations(m.chords, m.time)
   return measures
 }
 
@@ -356,8 +358,9 @@ export function expandForm(measures: Measure[], opts: { last: boolean; first: bo
   if (!measures.length) return out
   let i = 0
   let repeatStart = 0
-  const passCount = new Map<number, number>() // repeat-close index -> times taken
+  const passCount = new Map<number, number>() // repeat-start index -> times taken
   let pass = 1
+  let inCoda = false
   let jumped = false // after D.C./D.S.
   let guard = 0
   const segnoIdx = measures.findIndex((m) => m.segno)
@@ -383,10 +386,33 @@ export function expandForm(measures: Measure[], opts: { last: boolean; first: bo
         continue
       }
     }
+    // A first ending after a completed repeat belongs to a new group,
+    // even if its opening repeat sign was omitted.
+    if (m.ending === '1' && pass === 1 && !jumped && passCount.has(repeatStart)) {
+      for (let j = i; j > repeatStart; j--) {
+        if (measures[j].section || measures[j - 1].close === '}') {
+          repeatStart = j
+          break
+        }
+      }
+    }
     // endings: skip ones not matching the current pass
     if (m.ending && m.ending !== '0') {
-      const want = jumped ? null : String(pass)
-      if (jumped) {
+      const want = String(pass)
+      // An ending can span sections, and its successor can double as
+      // the start of a new repeat. Only follow increasing ending numbers.
+      const findEnding = (number: string) => {
+        let previous = Number(m.ending)
+        for (let j = i + 1; j < measures.length; j++) {
+          const candidate = measures[j]
+          if (candidate.ending && Number(candidate.ending) <= previous) break
+          if (candidate.ending === number) return j
+          if (candidate.open === '{') break
+          if (candidate.ending) previous = Number(candidate.ending)
+        }
+        return -1
+      }
+      if (jumped && !inCoda) {
         // after D.C./D.S. take the named ending ("al 2nd ending"), else the last one of this group
         let target = jumpEnding
         if (target === null) {
@@ -397,18 +423,17 @@ export function expandForm(measures: Measure[], opts: { last: boolean; first: bo
           }
         }
         if (Number(m.ending) !== target) {
-          let j = i + 1
-          while (j < measures.length && Number(measures[j].ending ?? -1) !== target) j++
-          if (j < measures.length) {
+          const j = jumpEnding === null ? findEnding(String(target))
+            : measures.findIndex((x, k) => k > i && x.ending === String(target))
+          if (j >= 0) {
             i = j
             continue
           }
         }
       } else if (m.ending !== want) {
         // find the ending that matches this pass
-        let j = i + 1
-        while (j < measures.length && measures[j].ending !== want) j++
-        if (j < measures.length) {
+        const j = findEnding(want)
+        if (j >= 0) {
           i = j
           continue
         }
@@ -417,6 +442,9 @@ export function expandForm(measures: Measure[], opts: { last: boolean; first: bo
     out.push(i)
     // coda jump (only after D.C./D.S., or on last chorus when there is no D.C./D.S.)
     if (i === codaJump && ((jumped && opts.last) || (!hasDaCapo && opts.last))) {
+      inCoda = true
+      pass = 1
+      repeatStart = codaTarget
       i = codaTarget
       continue
     }
@@ -436,7 +464,7 @@ export function expandForm(measures: Measure[], opts: { last: boolean; first: bo
       }
       const times = repeatCountFromText(m.text) ?? maxEnding
       const taken = passCount.get(repeatStart) ?? 0
-      if (!jumped && taken + 1 < times && pass < times) {
+      if ((!jumped || inCoda) && taken + 1 < times && pass < times) {
         passCount.set(repeatStart, taken + 1)
         pass = taken + 2
         i = repeatStart
@@ -485,8 +513,8 @@ export function playOrder(measures: Measure[], repeats: number): { measure: numb
 /** Resolve chords for a measure, following x / r repeat symbols. */
 export function resolvedChords(measures: Measure[], idx: number): MeasureChord[] {
   let m = measures[idx]
-  let guard = 0
-  while (m && !m.chords.length && guard++ < 8) {
+  // Every step moves strictly backwards, including through long repeat chains.
+  while (m && !m.chords.length) {
     if (m.repeatSym === 'x' && m.index > 0) m = measures[m.index - 1]
     else if (m.repeatSym === 'r' && m.index > 1) m = measures[m.index - 2]
     else if (!m.repeatSym && m.index > 1 && measures[m.index - 1]?.repeatSym === 'r') m = measures[m.index - 2]

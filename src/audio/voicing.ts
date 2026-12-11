@@ -16,6 +16,7 @@ export function jazzForms(c: Chord): number[][] {
   const t = chordTones(q)
   const ten = t.tensions
   if (t.third === null && !t.sus) return [[0, 7, 12]]
+  if (q.includes('sus2')) return t.seventh === null ? [[0, 2, 7], [7, 12, 14]] : [[2, 7, t.seventh, 12]]
   // an 11 chord is a dominant with the 4th in place of the 3rd
   if (t.sus || (t.third === 4 && t.seventh === 10 && ten.includes(5) && !ten.includes(6))) {
     const nine = ten.includes(1) ? 13 : 14
@@ -61,7 +62,7 @@ export function jazzForms(c: Chord): number[][] {
 function popForms(c: Chord): number[][] {
   const t = chordTones(c.quality)
   if (t.third === null && !t.sus) return [[0, 7, 12]]
-  const pcs = [0, t.third ?? 5, t.fifth]
+  const pcs = [0, t.third ?? (c.quality.includes('sus2') ? 2 : 5), t.fifth]
   if (t.seventh !== null) pcs.push(t.seventh)
   else if (t.tensions.includes(9)) pcs.push(9)
   // an altered note is what the chord is about (7#9, 7b9, 7#11)
@@ -141,7 +142,7 @@ function swingShapes(c: Chord, size: number): number[][] {
   const hit = shapeCache.get(key)
   if (hit) return hit
   const t = chordTones(c.quality)
-  const guide = t.third ?? 5
+  const guide = t.third ?? (c.quality.includes('sus2') ? 2 : 5)
   const seventh = t.seventh ?? (t.tensions.includes(9) ? 9 : null)
   const explicit = t.tensions.filter((n) => n !== 5 || !t.sus)
   const forms: number[][] = []

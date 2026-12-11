@@ -51,7 +51,6 @@ export function normalizeChord(raw: string): Chord | null {
   }
   s = s
     .replace(/sus4/g, 'sus')
-    .replace(/sus2/g, '2')
     .replace(/maj/g, '^')
     .replace(/[Δ∆]/g, '^')
     .replace(/(\d)-(5|9|13)/g, '$1b$2')
@@ -104,7 +103,7 @@ export function textToCells(text: string): { cells: Cell[]; errors: string[] } {
       if (rows.length) pendingSpacer++
       continue
     }
-    const tokens = line.match(/"[^"]*"|\|\]|\|\||\[[^\]\s]+\]|[{}|]|[^\s|{}]+/g) ?? []
+    const tokens = line.match(/"[^"]*"|\|\]|\|\||\[[^\]\s]+\]|[{}|]|~?[A-GW][^\s|{}*]*\*[^*]*\*[^\s|{}]*|[^\s|{}]+/g) ?? []
     const measures: TMeasure[] = []
     let cur: TMeasure = { slots: [] }
     let pendOpen: string | undefined
@@ -138,7 +137,10 @@ export function textToCells(text: string): { cells: Cell[]; errors: string[] } {
         if (measures.length && !measures[measures.length - 1].close) measures[measures.length - 1].close = ']'
       } else if (/^\d+\/\d+$/.test(tok)) {
         const [a, b] = tok.split('/')
-        cur.time = a === '12' && b === '8' ? '12' : a + b
+        // The link format only represents two digits, with 12 reserved for 12/8.
+        if (tok === '12/8') cur.time = '12'
+        else if (/^[1-9]\/[248]$/.test(tok) && tok !== '1/2') cur.time = a + b
+        else errors.push(tok)
       } else if (/^[0-3]\.$/.test(tok) || /^N[0-3]$/.test(tok)) cur.ending = tok.replace(/\D/g, '')
       else if (tok === '%' || tok === 'x') cur.sym = 'x'
       else if (tok === '%%' || tok === 'r') cur.sym = 'r'
@@ -151,7 +153,7 @@ export function textToCells(text: string): { cells: Cell[]; errors: string[] } {
       }
       else if (tok === 'Q' || tok === 'coda' || tok === 'Coda') cur.coda = true
       else if (tok === 'S' || tok === 'segno' || tok === 'Segno') cur.segno = true
-      else if (tok === 'fermata') cur.fermata = true
+      else if (tok === 'fermata' || (tok === 'f' && cur.slots.length > 0)) cur.fermata = true
       else if (tok === 'END') cur.end = true
       else if (/^\d+x$/.test(tok) && !cur.slots.length && !cur.sym && measures.length && measures[measures.length - 1].close === '}') {
         const prev = measures[measures.length - 1]
@@ -167,6 +169,7 @@ export function textToCells(text: string): { cells: Cell[]; errors: string[] } {
         if (am) {
           t = am[1]
           alt = normalizeChord(am[2])
+          if (!alt) errors.push(tok)
         }
         const c = t ? normalizeChord(t) : null
         if (!t && alt) cur.slots.push({ alt })

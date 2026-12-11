@@ -44,9 +44,9 @@ const MARKS: [string, string, string?][] = [
   ['⏎', 'new line'],
 ]
 
-export function Editor({ song: latest, dirtyRef, onSave, onCancel, notation, spelling }: Props) {
+export function Editor({ song: initial, dirtyRef, onSave, onCancel, notation, spelling }: Props) {
   // Keep the draft relative to the version the user opened, across tab and sync updates.
-  const [song] = useState(latest)
+  const [song] = useState(initial)
   const [saving, setSaving] = useState(false)
   const [meta, setMeta] = useState({ title: song.title, composer: song.composer, style: song.style, key: song.key, groove: song.groove, bpm: song.bpm, repeats: song.repeats })
   const initialText = useMemo(() => (song.music ? musicToText(song.music) : '[A] 4/4 Cmaj7 | Am7 | Dm7 | G7 |\n'), [song.music])
@@ -84,9 +84,6 @@ export function Editor({ song: latest, dirtyRef, onSave, onCancel, notation, spe
     if (saving || invalidTempo || errors.length) return
     const music = text === initialText && song.music ? song.music : preview.music
     const next = { ...song, ...meta, title: meta.title.trim() || 'Untitled', music }
-    const conflict = (Object.keys(next) as (keyof Song)[]).some((k) =>
-      next[k] !== song[k] && latest[k] !== song[k] && latest[k] !== next[k])
-    if (conflict && !confirm('This chart changed elsewhere. Overwrite the conflicting edits?')) return
     setSaving(true)
     try { await onSave(next, song) } finally { setSaving(false) }
   }
@@ -123,10 +120,10 @@ export function Editor({ song: latest, dirtyRef, onSave, onCancel, notation, spe
         </button>
         <div className="editor-title">{song.music ? 'Edit Chart' : 'New Chart'}</div>
         <button className="btn primary" onClick={save} disabled={saving || invalidTempo || !!errors.length || (!dirty && !!song.music)}>
-          Save
+          {saving ? 'Saving…' : 'Save'}
         </button>
       </div>
-      <div className="editor-body">
+      <div className="editor-body" inert={saving}>
         <div className="editor-left">
           <div className="meta-grid">
             <label>

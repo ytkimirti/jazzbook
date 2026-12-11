@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { chordIntervals, chordLabel, pitchClass, voiceChord, type Chord } from '../lib/chords'
-import { frettedNotes, GUITAR, jazzFretting, type GuitarVoicings } from '../lib/guitar'
+import { frettedNotes, GUITAR, jazzFretting, jazzTones, type GuitarVoicings } from '../lib/guitar'
 
 const UKE = [67, 60, 64, 69] // G C E A (re-entrant)
 
@@ -27,7 +27,9 @@ function searchFretting(chord: Chord, tuning: number[]): (number | null)[] | nul
   const root = pitchClass(chord.root === 'W' ? chord.bass! : chord.root)
   const pcs = chordIntervals(chord.quality).map((x) => (x + root) % 12)
   const bass = chord.bass ? pitchClass(chord.bass) : root
-  const essential = new Set(pcs.slice(0, Math.min(pcs.length, 4)))
+  // Keep the named extension even on four strings. The fifth can give way.
+  const essential = new Set([root, ...jazzTones(chord.quality).must.map((n) => (n + root) % 12)])
+  if (!pcs.includes(bass)) pcs.push(bass)
   const guitar = tuning.length === 6
   let best: (number | null)[] | null = null
   let bestScore = -Infinity
@@ -52,7 +54,7 @@ function searchFretting(chord: Chord, tuning: number[]): (number | null)[] | nul
         else if (guitar) return
         for (const e of essential) if (covered.has(e)) score += 5
         else score -= 9
-        score += sounding.length * 1.2
+        score += covered.size * 2 + sounding.length * 1.2
         // muted strings only at the low side for guitar
         let seenNote = false
         for (const f of cur) {
@@ -147,15 +149,22 @@ export function Keyboard({ chords, bass = null, lo = 48, hi = 76 }: { chords: nu
   )
 }
 
+export function pianoNotes(chord: Chord): number[] {
+  const notes = voiceChord(chord, null, true)
+  if (!chord.bass) return notes
+  const bass = 36 + pitchClass(chord.bass)
+  return [bass, ...notes]
+}
+
 /** A chord diagram; clicking it plays the notes it shows (MIDI, as written). */
 export function ChordDiagram({ chord, kind, leftHanded, voicings, onPlay }: { chord: Chord; kind: 'piano' | 'guitar' | 'ukulele'; leftHanded?: boolean; voicings?: GuitarVoicings; onPlay?: (notes: number[]) => void }) {
   const tuning = kind === 'guitar' ? GUITAR : UKE
   const frets = useMemo(() => (kind === 'piano' ? null : findFretting(chord, tuning, voicings)), [kind, chord, tuning, voicings])
-  const notes = useMemo(() => (kind === 'piano' ? voiceChord(chord, null, true) : frets ? frettedNotes(frets, tuning) : []), [kind, chord, frets, tuning])
+  const notes = useMemo(() => (kind === 'piano' ? pianoNotes(chord) : frets ? frettedNotes(frets, tuning) : []), [kind, chord, frets, tuning])
   return (
     <button className="diagram" onClick={() => onPlay?.(notes)} title="Play chord">
       <div className="diagram-name">{chordLabel(chord)}</div>
-      {kind === 'piano' ? <Keyboard chords={notes} /> : <Fretboard frets={frets} tuning={tuning} leftHanded={leftHanded} />}
+      {kind === 'piano' ? <Keyboard chords={notes} lo={chord.bass ? 36 : 48} /> : <Fretboard frets={frets} tuning={tuning} leftHanded={leftHanded} />}
     </button>
   )
 }

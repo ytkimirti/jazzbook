@@ -18,6 +18,13 @@ const clicks = (song: Song, countIn: '1' | '2') => {
 }
 
 describe('count-in', () => {
+  test('the count spans exactly one bar in odd eighth-note meters', () => {
+    for (const n of [5, 7]) {
+      const song = { ...byTitle('Autumn Leaves'), music: '[T' + n + '8C   Z' }
+      const perf = buildPerformance(song, { ...DEFAULT_SETTINGS, tempo: 120, repeats: 1 })
+      expect(perf.visuals.find((v) => v.measure === 0)!.time - 0.05).toBeCloseTo(n / 4)
+    }
+  })
   test('one bar clicks every beat, two bars count off half time first', () => {
     const song = byTitle('Autumn Leaves')
     expect(clicks(song, '1').map((c) => c.beat)).toEqual([0, 1, 2, 3])
@@ -102,6 +109,13 @@ async function midiNotes(blob: Blob): Promise<{ ch: number; note: number; vel: n
 }
 
 describe('MIDI export', () => {
+  test('muted tracks are silent, independently of the metronome', async () => {
+    const s = { ...DEFAULT_SETTINGS, repeats: 1, volumes: { bass: 0, chords: 0, drums: 0, pad: 0 } }
+    expect(await midiNotes(renderMidi(songs[0], s))).toEqual([])
+    expect((await midiNotes(renderMidi(songs[0], { ...s, metronome: true }))).length).toBeGreaterThan(0)
+    const bass = await midiNotes(renderMidi(songs[0], { ...s, volumes: { ...s.volumes, bass: 1 } }))
+    expect([...new Set(bass.map((n) => n.ch))]).toEqual([2])
+  })
   test('metronome click velocities follow the count-in volume; the band does not change', async () => {
     const song = byTitle('Autumn Leaves')
     // the beep click is a note the band never plays (GM 33 and 34)

@@ -44,7 +44,7 @@ bun run build      # typecheck and production build
 ```
 
 - Library data: `bun scripts/build-data.ts <saved main-playlists.html>` writes `public/data/library.json`. Built-in song ids are hashes of title and composer, so rebuilding keeps favorites and edits. The exercises (`src/data/exercises.ts`, plain-text charts) and the built-in playlists (`src/data/playlists.ts`, titles matched to the library) are added on every build; `bun scripts/build-data.ts --playlists` refreshes just those. Both also write the charts in `data/community-charts.json` (replacing the copies from the last build); `src/lib/community.test.ts` checks them.
-- Instrument and drum samples: `bun scripts/build-samples.ts` downloads, trims and encodes them into `public/samples/` (needs ffmpeg).
+- Instrument and drum samples: `bun scripts/build-samples.ts` downloads, trims and encodes them into `public/samples/` (needs ffmpeg and unzip).
 - Stack: Vite, React, TypeScript, Web Audio. User data lives in IndexedDB and syncs between open tabs.
 - Optional accounts and sync: Clerk for sign-in (loaded from Clerk's CDN only to sign in or out, for the account screens, and for a sync request's session token; a signed-in device runs from the account it saved, offline too) and a Vercel Function, `api/sync.ts`, that stores each account's data in Upstash Redis. Local dev reads `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `VITE_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` from `.env.local` (`vercel -Q ~/.vercel-ytkimirti env pull .env.local`); `bun run dev -- --port 4565` then serves the app and `/api/sync` together. Sync design notes are at the top of `src/sync/session.ts`, `src/sync/schema.ts` and `src/sync/engine.ts`.
 - Backup: Settings > Back up my data writes a versioned JSON file; Restore from file merges it in or replaces local data.
@@ -52,7 +52,9 @@ bun run build      # typecheck and production build
 
 ## Credits
 
-- Piano: [Salamander Grand Piano](https://github.com/Tonejs/audio/tree/master/salamander) by Alexander Holm (CC BY 3.0).
+- Piano: [Salamander Grand Piano v3](https://github.com/sfzinstruments/SalamanderGrandPiano) by Alexander Holm ([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)). Jazzbook trims, level-matches and encodes four stereo velocity layers as MP3.
+- Acoustic bass: [Meatbass](https://github.com/sfzinstruments/karoryfer.meatbass) by Karoryfer Samples (CC0). Jazzbook retunes and level-matches three pizzicato takes at each of three dynamics.
+- Nylon guitar: [Meta Nylon Guitar](https://github.com/facebookincubator/Meta-open-sound/tree/main/systems/instruments/meta-nylon-guitar) (CC0). Jazzbook retunes and level-matches the stereo fingerstyle and picked recordings.
 - Other instruments: MusyngKite soundfont (CC BY-SA 3.0), rendered by [gleitz/midi-js-soundfonts](https://github.com/gleitz/midi-js-soundfonts). The derived samples in `public/samples` keep that license.
 - Drums and percussion: [Virtuosity Drums](https://github.com/sfzinstruments/virtuosity_drums) by Versilian Studios and Karoryfer Samples (CC0). Brushes and the Beep click are synthesized.
 - Count-in sticks: [Drumsticks small room](https://freesound.org/people/voxlab/sounds/653344/) takes 1, 2, 6, 7 and 8 by voxlab on Freesound (CC0).

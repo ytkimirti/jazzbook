@@ -1957,7 +1957,7 @@ function SettingsDialog({ prefs, onClose, onToast, onInstall }: { prefs: AppPref
         </button>
       </div>
       <p className="muted small about">
-        Jazzbook is free. Source code: <a href={REPO_URL} target="_blank" rel="noreferrer">github.com/ytkimirti/jazzbook</a>. Chord charts come from the free community playlists shared for iReal-format players (chord changes only). Piano: Salamander Grand Piano by Alexander Holm (CC BY 3.0). Other instruments: MusyngKite soundfont (CC BY-SA 3.0), via midi-js-soundfonts. Drums and percussion: Virtuosity Drums by Versilian Studios and Karoryfer Samples (CC0); brushes are synthesized.
+        Jazzbook is free. Source code: <a href={REPO_URL} target="_blank" rel="noreferrer">github.com/ytkimirti/jazzbook</a>. Chord charts come from the free community playlists shared for iReal-format players (chord changes only). Piano: <a href="https://github.com/sfzinstruments/SalamanderGrandPiano" target="_blank" rel="noreferrer">Salamander Grand Piano v3</a> by Alexander Holm (<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noreferrer">CC BY 3.0</a>), trimmed and level-matched. Acoustic bass: Meatbass by Karoryfer Samples (CC0). Nylon guitar: Meta Nylon Guitar (CC0). Other instruments: MusyngKite soundfont (CC BY-SA 3.0), via midi-js-soundfonts. Drums and percussion: Virtuosity Drums by Versilian Studios and Karoryfer Samples (CC0); brushes are synthesized.
       </p>
     </Sheet>
   )

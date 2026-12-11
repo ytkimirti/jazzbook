@@ -286,7 +286,7 @@ export function PlayerPanel(props: PlayerProps) {
             ))}
           </div>
         </Row>
-        <Row label="Comping" stack title="How often the piano plays in the swing styles. Long notes: each chord once, held until the next one">
+        <Row label="Comping" stack title="How often the band plays chords. Choose Long notes to hold each chord until the next change.">
           <div className="seg-group fit">
             {(['sparse', 'normal', 'busy', 'long'] as const).map((c) => (
               <button key={c} className={settings.comping === c ? 'on' : ''} onClick={() => onChange({ comping: c }, true)}>

@@ -1,3 +1,4 @@
+import { readdirSync } from 'node:fs'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Connect, type Plugin } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
@@ -20,12 +21,16 @@ function privacyPage(): Plugin {
 }
 
 export default defineConfig({
+  define: {
+    __SAMPLE_COUNT__: readdirSync('public/samples', { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.mp3')).length,
+  },
   plugins: [
     react(),
     devApi(),
     privacyPage(),
     VitePWA({
       registerType: 'autoUpdate',
+      injectRegister: false, // SoundProgress registers and observes the worker
       includeAssets: ['favicon.svg', 'icon-180.png'],
       manifest: {
         name: 'Jazzbook',
@@ -43,7 +48,10 @@ export default defineConfig({
         ],
       },
       workbox: {
-        // app, library and every instrument and drum sample (~7 MB) so any song plays offline
+        skipWaiting: true,
+        clientsClaim: true,
+        // Keep unlayered instrument files too. The new worker can take over an open tab
+        // still running the previous player, which requests those URLs until reload.
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}', 'data/library.json', 'samples/**/*.mp3'],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         navigateFallbackDenylist: [/^\/samples\//, /^\/data\//, /^\/api\//, /^\/privacy/],

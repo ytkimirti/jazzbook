@@ -1,11 +1,14 @@
 // Playback engine: builds a timeline of events for the whole performance and
 // schedules it with a look-ahead scheduler on the Web Audio clock.
 import { buildMeasures, expandForm, parseMusic, playOrder, resolvedChords, type Measure } from '../lib/chart'
-import { keyRoot, noteName, pitchClass, transposeChord, useSharps, transposeKey, type Chord } from '../lib/chords'
+import { chordTones, keyRoot, noteName, pitchClass, transposeChord, useSharps, transposeKey, type Chord } from '../lib/chords'
+import { compClass } from './voicing'
 import type { Song } from '../lib/ireal'
 import { clickDrum, playDrum, type ClickSound, type Drum } from './drums'
+import { firstTake, sampleId, takes, variants } from './acoustic'
 import { KIT, kitFile } from './kit'
-import { ending, generate, primeHarmony, resetGenerators, styleFor, STYLES, type Role, type StyleDef, type Track } from './styles'
+import { ending, generate, primeHarmony, resetGenerators, styleFor, STYLES, swingRatio, type MeasureInput, type Role, type StyleDef, type Track } from './styles'
+import { swingPianist } from './swingPiano'
 
 export const INSTRUMENTS: Record<string, { name: string; lo: number; hi: number; release: number; tracks: Track[] }> = {
   piano: { name: 'Piano', lo: 36, hi: 84, release: 0.25, tracks: ['chords', 'pad'] },
@@ -25,7 +28,7 @@ export interface PlaySettings {
   style: string // style id ('' = from song)
   barLength: 0.5 | 1 | 2
   rich: boolean
-  /** how often the piano plays in swing styles; long: each chord once, held to the next change */
+  /** how often the chords instrument plays; long: each chord once, held to the next change */
   comping: 'sparse' | 'normal' | 'busy' | 'long'
   /** in swing, the bass plays half notes through the head (band arrangement) and walks from the solos */
   twoFeel: boolean
@@ -258,8 +261,9 @@ export function buildPerformance(song: Song, s: PlaySettings, startAt = 0, first
       const instrument = inst(n.track)
       if (!instrument) continue
       // a chord is rolled gently from the bottom up (warmer spread on held ballad piano chords, guitar strums), and its top voice sings
-      const baseRoll = n.track === 'chords' ? ROLL[instrument] ?? 0 : 0
-      const roll = n.track === 'chords' && instrument === 'piano' && spb >= 0.63 && n.d >= 0.75 ? 0.009 : baseRoll
+      const fingerstyle = instrument === 'guitar' && (style.family === 'bossa' || style.family === 'samba')
+      const baseRoll = fingerstyle ? 0.002 : n.track === 'chords' ? ROLL[instrument] ?? 0 : 0
+      const roll = n.roll ?? (n.track === 'chords' && instrument === 'piano' && spb >= 0.63 && n.d >= 0.75 ? 0.009 : baseRoll)
       const sorted = [...n.notes].sort((x, y) => x - y)
       const top = sorted.length > 2 ? sorted[sorted.length - 1] : -1
       for (const [i, midi] of sorted.entries()) {
@@ -275,6 +279,25 @@ export function buildPerformance(song: Song, s: PlaySettings, startAt = 0, first
       }
     }
     if (inst('drums')) for (const d of drums) events.push({ time: at + d.t * spb, kind: 'drum', drum: d.drum, vel: d.v })
+  }
+  // Keep the pianist's choices independent of drum fills and walking lines.
+  let pianoSeed = (song.title.length * 7919 + 13 + firstPass * 7907) % 2147483646 + 1
+  const playPhrase = swingPianist(style, () => (pianoSeed = pianoSeed * 48271 % 2147483647) / 2147483647)
+  // Use one pianist throughout a tune. In mixed meter the existing player
+  // carries its pickups and held notes across the meter changes.
+  const keys = inst('chords') || style.chords
+  const waltz = style.family === 'waltz'
+  const phrasePiano = (keys === 'piano' || (style.family === 'bossa' && keys === 'epiano'))
+    && measures.every(m => waltz ? m.beats === 3 && m.time === '34' : m.beats === 4 && m.time === '44')
+  const phrase: MeasureInput[] = []
+  let lastPiano: number[] | undefined
+  let phraseStart = 0, phraseTempo = 0
+  const flushPiano = () => {
+    if (!phrase.length) return
+    const notes = playPhrase(phrase, phraseTempo, swingRatio(phraseTempo), lastPiano)
+    lastPiano = notes.at(-1)?.notes ?? lastPiano
+    emit(notes, [], phraseStart, 60 / phraseTempo)
+    phrase.length = 0
   }
   const group = (x: Slot) => (x.intro ? -1 : x.chorus)
   const isTrade = (x: Slot) => !x.intro && drumsFour(x.chorus, x.k - (chorusFirst.get(x.chorus) ?? 0))
@@ -356,12 +379,16 @@ export function buildPerformance(song: Song, s: PlaySettings, startAt = 0, first
     // where chords start over this bar and the next ones, for the pianist's two-bar figures,
     // plus the first beat strictly past this bar where harmony changes or breaks to N.C.
     const ahead: number[] = []
+    const aheadClasses: string[] = []
     let nextStop: number | undefined
     for (let j = i, off = 0; j < slots.length && off < 12; j++) {
       const am = measures[slots[j].measure]
       for (const c of j === i ? effective : resolvedChords(measures, slots[j].measure)) {
         if (c.cell === -1) continue
-        if (c.chord) ahead.push(off + c.beat)
+        if (c.chord) {
+          ahead.push(off + c.beat)
+          aheadClasses.push(compClass(chordTones(c.chord.quality)))
+        }
         if (nextStop === undefined && off + c.beat > m.beats + 0.01) nextStop = off + c.beat
       }
       off += am.beats
@@ -390,8 +417,10 @@ export function buildPerformance(song: Song, s: PlaySettings, startAt = 0, first
       style,
       {
         ahead,
+        aheadClasses,
         nextStop,
         chordsRange,
+        nylon: chInst === INSTRUMENTS.guitar,
         chords: effective,
         beats: m.beats,
         next,
@@ -416,7 +445,13 @@ export function buildPerformance(song: Song, s: PlaySettings, startAt = 0, first
         final,
       },
       tempo,
+      phrasePiano,
     )
+    if (!gen.piano || gen.piano.first || tempo !== phraseTempo || phrase.length === 4) flushPiano()
+    if (gen.piano) {
+      if (!phrase.length) { phraseStart = time; phraseTempo = tempo }
+      phrase.push(gen.piano)
+    }
     heldIn = ringOn > 0
     if (nextTrade && !trade) for (const n of gen.notes) n.d = Math.max(0.1, Math.min(n.d, m.beats - n.t - 0.05))
     emit(gen.notes, gen.drums, time, spb)
@@ -442,9 +477,10 @@ export function buildPerformance(song: Song, s: PlaySettings, startAt = 0, first
     }
     time += m.beats * spb
   }
+  flushPiano()
   let end = time
   if (finalChord) {
-    const fin = ending(style, finalChord, finalBeats, !!inst('pad'))
+    const fin = ending(style, finalChord, finalBeats, !!inst('pad'), lastPiano)
     emit(fin.notes, fin.drums, time, finalSpb)
     end = time + Math.max(3, finalBeats) * finalSpb
   }
@@ -677,34 +713,69 @@ export function makeLoop(channels: Float32Array[], rate: number, midi: number, f
 }
 const loading = new Map<string, Promise<void>>()
 
-function sampleNotes(inst: string): number[] {
+function samplePitch(inst: string, midi: number) {
   const d = INSTRUMENTS[inst]
-  const out: number[] = []
-  for (let m = d.lo; m <= d.hi; m += 3) out.push(m)
-  return out
+  let m = midi
+  while (m < d.lo - 1) m += 12
+  while (m > d.hi + 1) m -= 12
+  const base = Math.max(d.lo, Math.min(d.hi, d.lo + Math.round((m - d.lo) / 3) * 3))
+  return { base, rate: 2 ** ((m - base) / 12) }
 }
 
-export function loadInstrument(ctx: BaseAudioContext, inst: string): Promise<void> {
-  if (!INSTRUMENTS[inst]) return Promise.resolve()
-  const key = inst
-  if (loading.has(key)) return loading.get(key)!
-  const p = Promise.all(
-    sampleNotes(inst).map(async (m) => {
-      const id = `${inst}/${m}`
-      if (sampleCache.has(id)) return
-      const r = await fetch(`/samples/${inst}/${m}.mp3`)
-      const buf = await r.arrayBuffer()
-      const audio = await ctx.decodeAudioData(buf)
+function loadSample(ctx: BaseAudioContext, inst: string, base: number, id: string) {
+  if (sampleCache.has(id)) return
+  let job = loading.get(id)
+  if (!job) {
+    job = fetch(`/samples/${id}.mp3`).then(async r => {
+      if (!r.ok) throw new Error(id)
+      const audio = await ctx.decodeAudioData(await r.arrayBuffer())
       if (SUSTAIN.has(inst)) {
-        const loop = makeLoop(Array.from({ length: audio.numberOfChannels }, (_, c) => audio.getChannelData(c)), audio.sampleRate, m)
+        const loop = makeLoop(Array.from({ length: audio.numberOfChannels }, (_, c) => audio.getChannelData(c)), audio.sampleRate, base)
         if (loop) sampleLoops.set(audio, loop)
       }
       sampleCache.set(id, audio)
-    }),
-  ).then(() => undefined)
-  loading.set(key, p)
-  p.catch(() => loading.delete(key))
-  return p
+    }).finally(() => loading.delete(id))
+    loading.set(id, job)
+  }
+  return job
+}
+
+// Only decode the pitches and dynamics in this chart. For open-ended loops the
+// next chorus can use new voicings or keys, so load the full instrument up front.
+type Note = { inst: string; midi: number; vel: number }
+async function loadNotes(ctx: BaseAudioContext, notes: Note[], continuous = false, drums: Iterable<Drum> = [], onProgress?: (fraction: number) => void) {
+  const jobs = new Map<string, { inst: string; base: number }>()
+  const add = (inst: string, base: number, take: number) => jobs.set(sampleId(inst, base, take), { inst, base })
+  if (continuous) {
+    for (const inst of new Set(notes.map(n => n.inst))) {
+      const d = INSTRUMENTS[inst]
+      if (!d) continue
+      for (let m = d.lo; m <= d.hi; m += 3) for (const take of takes(inst, m)) add(inst, m, take)
+    }
+  } else {
+    for (const { inst, midi, vel } of notes) {
+      if (!INSTRUMENTS[inst]) continue
+      const { base } = samplePitch(inst, midi)
+      const first = firstTake(inst, vel)
+      for (let i = 0; i < variants(inst, base, first); i++) add(inst, base, first + i)
+    }
+  }
+  const hits = kitJobs(ctx, drums)
+  const total = jobs.size + hits.length
+  let done = 0
+  const loaded = () => onProgress?.(++done / total)
+  const queue = jobs.entries()
+  const workers = Array.from({ length: Math.min(jobs.size, 8) }, async () => {
+    for (const [id, { inst, base }] of queue) {
+      await loadSample(ctx, inst, base, id)
+      loaded()
+    }
+  })
+  await Promise.all([...workers, ...hits.map(hit => hit.then(loaded))])
+}
+
+function loadSounds(ctx: BaseAudioContext, p: Performance, onProgress?: (fraction: number) => void) {
+  return loadNotes(ctx, p.events.filter(e => e.kind === 'note'), p.nextPass !== undefined, kitPieces(p), onProgress)
 }
 
 // ---- recorded drum kit ----
@@ -712,7 +783,7 @@ const kitCache = new Map<string, AudioBuffer>()
 const kitLoading = new Map<string, Promise<void>>()
 
 /** fetch and decode the recorded hits for these pieces (decoded buffers work in any context) */
-export function loadKit(ctx: BaseAudioContext, drums: Iterable<Drum>): Promise<void> {
+function kitJobs(ctx: BaseAudioContext, drums: Iterable<Drum>) {
   const jobs: Promise<void>[] = []
   for (const drum of drums) {
     const p = KIT[drum]
@@ -737,7 +808,7 @@ export function loadKit(ctx: BaseAudioContext, drums: Iterable<Drum>): Promise<v
       }),
     )
   }
-  return Promise.all(jobs).then(() => undefined)
+  return jobs
 }
 
 // loudness of each recorded piece next to the rest of the band (balanced against real jazz trio recordings)
@@ -782,18 +853,21 @@ function playKit(ctx: BaseAudioContext, out: AudioNode, drum: Drum, t: number, v
   return true
 }
 
-function playSample(ctx: BaseAudioContext, out: AudioNode, inst: string, midi: number, t: number, dur: number, vel: number) {
+function playSample(ctx: BaseAudioContext, out: AudioNode, inst: string, midi: number, t: number, dur: number, vel: number, plucks?: Map<number, number>) {
   const d = INSTRUMENTS[inst]
   if (!d) return
-  let m = midi
-  while (m < d.lo - 1) m += 12
-  while (m > d.hi + 1) m -= 12
-  const base = Math.max(d.lo, Math.min(d.hi, d.lo + Math.round((m - d.lo) / 3) * 3))
-  const buf = sampleCache.get(`${inst}/${base}`)
+  const { base, rate } = samplePitch(inst, midi)
+  let take = firstTake(inst, vel)
+  const count = variants(inst, base, take)
+  if (count > 1 && plucks) {
+    const index = plucks.get(base) ?? 0
+    plucks.set(base, (index + 1) % count)
+    take += index
+  }
+  const buf = sampleCache.get(sampleId(inst, base, take))
   if (!buf) return
   const src = ctx.createBufferSource()
   src.buffer = buf
-  const rate = Math.pow(2, (m - base) / 12)
   src.playbackRate.value = rate
   const g = ctx.createGain()
   const peak = 0.15 + vel * vel * 0.85
@@ -822,7 +896,7 @@ function playSample(ctx: BaseAudioContext, out: AudioNode, inst: string, midi: n
   g.gain.setValueAtTime(level, end)
   g.gain.exponentialRampToValueAtTime(0.0001, end + release)
   if (BRIGHTNESS[inst]) {
-    // softer notes sound darker, as on a real piano
+    // Single-layer instruments still need a darker tone on soft notes.
     const f = ctx.createBiquadFilter()
     f.type = 'lowpass'
     f.frequency.value = BRIGHTNESS[inst] * (0.25 + 0.75 * vel * vel)
@@ -833,10 +907,10 @@ function playSample(ctx: BaseAudioContext, out: AudioNode, inst: string, midi: n
   src.stop(end + release + 0.05)
 }
 
-const BRIGHTNESS: Record<string, number> = { piano: 14000, epiano: 9000, vibes: 12000, guitar: 9000 }
+const BRIGHTNESS: Record<string, number> = { epiano: 9000, vibes: 12000 }
 
 /** a small warm room: short pre-delay, decorrelated stereo tail that loses its highs as it decays */
-function makeImpulse(ctx: BaseAudioContext, seconds = 1.9): AudioBuffer {
+function makeImpulse(ctx: BaseAudioContext, seconds = 1.45): AudioBuffer {
   const rate = ctx.sampleRate
   const len = Math.floor(rate * seconds)
   const pre = Math.floor(rate * 0.012)
@@ -847,10 +921,13 @@ function makeImpulse(ctx: BaseAudioContext, seconds = 1.9): AudioBuffer {
     for (let i = pre; i < len; i++) {
       const x = (i - pre) / (len - pre)
       // one-pole low-pass whose cutoff falls over time (air absorbs highs first)
-      const a = 0.08 + 0.85 * x
+      const a = 0.32 + 0.62 * x
       lp = lp * a + (Math.random() * 2 - 1) * (1 - a)
       d[i] = lp * Math.exp(-6.2 * x) * (1 + 1.5 * (1 - x))
     }
+    // A few staggered wall reflections before the diffuse tail dies away.
+    const ms = ch ? [14, 23, 36] : [12, 27, 33]
+    ms.forEach((delay, i) => { d[Math.round(rate * delay / 1000)] += [24, -16, 10][i] })
   }
   return b
 }
@@ -860,6 +937,7 @@ interface Graph {
   tracks: Record<Track, GainNode>
   clickGain: GainNode
   reverbSend: GainNode
+  plucks: Map<number, number>
 }
 
 /** the click bus level for a count-in volume (the default 0.8 is unity) */
@@ -928,21 +1006,15 @@ function buildGraph(ctx: BaseAudioContext, s: PlaySettings, out: AudioNode = ctx
   const clickSend = ctx.createGain()
   clickSend.gain.value = 0.3
   clickGain.connect(clickSend).connect(reverbSend)
-  return { master, tracks, clickGain, reverbSend }
+  return { master, tracks, clickGain, reverbSend, plucks: new Map() }
 }
 
 function scheduleEvent(ctx: BaseAudioContext, g: Graph, e: Ev, offset: number) {
   const t = e.time + offset
-  if (e.kind === 'note') playSample(ctx, g.tracks[e.track], e.inst, e.midi, t, e.dur, e.vel)
+  if (e.kind === 'note') playSample(ctx, g.tracks[e.track], e.inst, e.midi, t, e.dur, e.vel, g.plucks)
   else if (e.click) {
     if (!playKit(ctx, g.clickGain, e.drum, t, e.vel, true)) playDrum(ctx, g.clickGain, e.drum, t, e.vel)
   } else if (!playKit(ctx, g.tracks.drums, e.drum, t, e.vel)) playDrum(ctx, g.tracks.drums, e.drum, t, e.vel)
-}
-
-function neededInstruments(p: Performance): string[] {
-  const set = new Set<string>()
-  for (const e of p.events) if (e.kind === 'note') set.add(e.inst)
-  return [...set]
 }
 
 /** recorded drum pieces the performance uses, count-in and metronome clicks included */
@@ -972,6 +1044,7 @@ export class Player {
   vIdx = 0
   playing = false
   loading = false
+  loaded = 0
   listeners = new Set<PlayerListener>()
   errorListeners = new Set<(msg: string) => void>()
   last: Visual | null = null
@@ -1027,11 +1100,16 @@ export class Player {
     this.settings = s
     if (startAt === 0 && firstPass === 0) newKeySeed()
     const perf = buildPerformance(song, s, startAt, firstPass, this.tempoOrigin)
+    this.loaded = 0
     this.loading = true
     this.playing = true
     this.emit()
     try {
-      await Promise.all([...neededInstruments(perf).map((i) => loadInstrument(ctx, i)), loadKit(ctx, kitPieces(perf))])
+      await loadSounds(ctx, perf, fraction => {
+        if (token !== this.token || !this.loading || fraction - this.loaded < 0.04) return
+        this.loaded = fraction
+        this.emit()
+      })
     } catch {
       if (token !== this.token) return
       this.stop()
@@ -1186,7 +1264,7 @@ export class Player {
   /** play a single chord (chord diagrams / editor preview) */
   async preview(notes: number[], inst = 'piano') {
     const ctx = this.ensureCtx()
-    await loadInstrument(ctx, inst)
+    await loadNotes(ctx, notes.map(midi => ({ inst, midi, vel: 0.6 })))
     const out = ctx.createGain()
     out.gain.value = 0.7
     out.connect(ctx.destination)
@@ -1206,7 +1284,7 @@ export async function renderWav(song: Song, s: PlaySettings, onProgress?: (p: nu
   // the music starts once the bus compressor has settled
   const lead = COMP_SETTLE - 0.05
   const ctx = new OfflineAudioContext(2, Math.ceil((perf.duration + lead) * rate), rate)
-  await Promise.all([...neededInstruments(perf).map((i) => loadInstrument(ctx, i)), loadKit(ctx, kitPieces(perf))])
+  await loadSounds(ctx, perf)
   const g = buildGraph(ctx, s)
   for (const e of perf.events) scheduleEvent(ctx, g, e, lead)
   onProgress?.(0.5)

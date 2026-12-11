@@ -372,6 +372,42 @@ function domContext(c: Chord, next: Chord | null): string {
   return 'dom_other'
 }
 
+/** whether a voicing (intervals above the root, ascending) is a clean, unmistakable comping shape for this chord symbol */
+export function compShapeOk(q: string, shape: number[], bass: number | null = null): boolean {
+  const t = chordTones(q)
+  const cls = compClass(t)
+  const { allowed, required, anyOf } = compChordNotes(q, bass)
+  const plainDom = cls === 'dom' && t.fifth === 7 && t.tensions.length === 0
+  const plainMin = cls === 'min7' && t.fifth === 7 && t.tensions.length === 0
+  const plainHdim = cls === 'hdim' && t.tensions.length === 0
+  const plainSix = cls === 'six' && t.fifth === 7 && t.tensions.length === 1 && t.tensions[0] === 9
+  const pcs = new Set(shape.map((x) => x % 12))
+  // at least two different notes, strictly ascending, realistic span <= 22, no hollow 2-PC stacks on 3+ notes, no harsh clashes or top-voice m2 rubs
+  if (pcs.size < 2 || harsh(shape) || shape.some((x, i) => i > 0 && x <= shape[i - 1])) return false
+  if (shape[shape.length - 1] - shape[0] > 22) return false
+  if (shape.length >= 3 && (pcs.size < 3 || shape[shape.length - 1] - shape[shape.length - 2] === 1)) return false
+  // preserve unmistakable chord identity on plain symbols while allowing authentic 2-note shells:
+  // - plain dominant: 3+ notes require the tritone (3+b7); 2-note shells must be 3+b7 or root+guide (no bare D-F/B-D#)
+  if (plainDom) {
+    if (shape.length >= 3) {
+      if (!pcs.has(4) || !pcs.has(10)) return false
+    } else if (!((pcs.has(4) && pcs.has(10)) || (pcs.has(0) && (pcs.has(4) || pcs.has(10))))) return false
+  }
+  // - plain minor 7: 3+ notes require b3 (never reads as sus4/C5); forbid bare b3+13 tritone (even octave-doubled)
+  if (plainMin) {
+    if (shape.length >= 3 && !pcs.has(3)) return false
+    if (pcs.size === 2 && pcs.has(3) && pcs.has(9)) return false
+  }
+  // - plain half-dim: 3+ notes require b5 (never reads as plain m7)
+  if (plainHdim && shape.length >= 3 && !pcs.has(6)) return false
+  // - plain major 6: 3+ notes require the major 3rd
+  if (plainSix && shape.length >= 3 && !pcs.has(4)) return false
+  // no natural+altered rub on the same degree on dominant chords (9+b9/#9, 13+b13, 5+b13)
+  if (cls === 'dom' && ((pcs.has(2) && (pcs.has(1) || pcs.has(3))) || (pcs.has(8) && (pcs.has(9) || pcs.has(7))))) return false
+  return [...pcs].every((x) => allowed.has(x)) && required.every((x) => pcs.has(x))
+    && (!anyOf.length || anyOf.some((x) => pcs.has(x)))
+}
+
 const corpusCache = new Map<string, CorpusRow[]>()
 /** the corpus shapes that fit this chord symbol (chordNotes), with a cost for how rarely he played each */
 function corpusShapes(c: Chord, next: Chord | null): CorpusRow[] {
@@ -388,42 +424,13 @@ function corpusShapes(c: Chord, next: Chord | null): CorpusRow[] {
   const key = `${q}|${bucket}|${iiv ? 1 : 0}/${bass ?? ''}`
   const hit = corpusCache.get(key)
   if (hit) return hit
-  const { allowed, required, anyOf } = compChordNotes(q, bass)
-  const plainDom = cls === 'dom' && t.fifth === 7 && t.tensions.length === 0
-  const plainMin = cls === 'min7' && t.fifth === 7 && t.tensions.length === 0
-  const plainHdim = cls === 'hdim' && t.tensions.length === 0
-  const plainSix = cls === 'six' && t.fifth === 7 && t.tensions.length === 1 && t.tensions[0] === 9
   // chord-specific tones permitted as the bass note of an open low shell (< C3): never a tension (#11, 13, #9)
   const stablePcs = new Set<number>([0, t.fifth])
   if (t.third !== null) stablePcs.add(t.third)
   if (t.seventh !== null) stablePcs.add(t.seventh)
   const filterRows = (src: string) => corpusClass(src).filter(({ shape }) => {
-    const pcs = new Set(shape.map((x) => x % 12))
-    // at least two different notes, strictly ascending, realistic span <= 22, no hollow 2-PC stacks on 3+ notes, no harsh clashes or top-voice m2 rubs
-    if (pcs.size < 2 || harsh(shape) || shape.some((x, i) => i > 0 && x <= shape[i - 1])) return false
-    if (shape[shape.length - 1] - shape[0] > 22) return false
-    if (shape.length >= 3 && (pcs.size < 3 || shape[shape.length - 1] - shape[shape.length - 2] === 1)) return false
-    if (iiv && !pcs.has(10)) return false
-    // preserve unmistakable chord identity on plain symbols while allowing authentic 2-note shells:
-    // - plain dominant: 3+ notes require the tritone (3+b7); 2-note shells must be 3+b7 or root+guide (no bare D-F/B-D#)
-    if (plainDom) {
-      if (shape.length >= 3) {
-        if (!pcs.has(4) || !pcs.has(10)) return false
-      } else if (!((pcs.has(4) && pcs.has(10)) || (pcs.has(0) && (pcs.has(4) || pcs.has(10))))) return false
-    }
-    // - plain minor 7: 3+ notes require b3 (never reads as sus4/C5); forbid bare b3+13 tritone (even octave-doubled)
-    if (plainMin) {
-      if (shape.length >= 3 && !pcs.has(3)) return false
-      if (pcs.size === 2 && pcs.has(3) && pcs.has(9)) return false
-    }
-    // - plain half-dim: 3+ notes require b5 (never reads as plain m7)
-    if (plainHdim && shape.length >= 3 && !pcs.has(6)) return false
-    // - plain major 6: 3+ notes require the major 3rd
-    if (plainSix && shape.length >= 3 && !pcs.has(4)) return false
-    // no natural+altered rub on the same degree on dominant chords (9+b9/#9, 13+b13, 5+b13)
-    if (cls === 'dom' && ((pcs.has(2) && (pcs.has(1) || pcs.has(3))) || (pcs.has(8) && (pcs.has(9) || pcs.has(7))))) return false
-    return [...pcs].every((x) => allowed.has(x)) && required.every((x) => pcs.has(x))
-      && (!anyOf.length || anyOf.some((x) => pcs.has(x)))
+    if (iiv && !shape.some((x) => x % 12 === 10)) return false
+    return compShapeOk(q, shape, bass)
   })
   let rows = filterRows(bucket)
   if (rows.length < 10 && bucket !== cls) rows = filterRows(cls)
@@ -460,19 +467,45 @@ function corpusShapes(c: Chord, next: Chord | null): CorpusRow[] {
   return out
 }
 
+// Playable hand positions for a whole-phrase search. Use the recorded
+// shapes as vocabulary, keeping the defining tones audible for practice.
+export function pianoVoices(c: Chord, next: Chord | null, range: [number, number] | undefined, bass: boolean, rich: boolean) {
+  const root = pitchClass(c.root)
+  const tones = chordTones(c.quality)
+  const voices: { notes: number[]; weight: number }[] = []
+  for (const row of corpusShapes(c, next)) {
+    if (row.shape.length < (rich ? 4 : 3) || row.shape.length > 6) continue
+    if ((tones.third !== null && !row.pcs3.length) || (tones.seventh !== null && !row.pcs7.length)) continue
+    const min = Math.max(row.minLo, range?.[0] ?? 0, bass ? 48 : 43)
+    const max = Math.min(range?.[1] ?? 84, 76)
+    const rooted = row.shape.some(n => n % 12 === 0)
+    for (let base = root + 12 * Math.ceil((min - row.lo0 - root) / 12); base + row.hi0 <= max; base += 12) {
+      if (base + row.lo0 > 62) break
+      voices.push({ notes: row.shape.map(n => base + n), weight: .29 * row.prior + (!bass && !rooted ? 4 : 0) })
+    }
+  }
+  if (!voices.length) voices.push({ notes: swingVoice(c, null, rich ? 5 : 4, 67, 13, false, () => .5, range), weight: 0 })
+  return voices
+}
+
 // weights fitted against the multi-pillar v4 benchmark; the offline corpus scripts adjust them to compare settings
+// noise/octNoise randomise the shape and octave choice; liveNoise/liveOctNoise replace them in swing and waltz (ballads and
+// bossa keep the calmer ones), where the recorded pianists move the top voice about half again as far as Jazzbook did (v7
+// scorer, checked through the recordings' own band-subtraction and transcription path)
 export const CORPUS_TUNING = {
   prior: 1.0, home: 0.62, low: 0.25, anchor: 0.03, octNoise: 0.50,
   octTopMove: 0.48, octLowMove: 0.28, lead: 0.14,
   shapeTopMove: 0.52, shapeLowMove: 0.25, shapeLead: 0.12, shapeHome: 0.45, shapeAnchor: 0.03,
   guideTone: 0.80, sameOverlap: 0.45, cliff: 0.25, sizeJump: 0.25, colorLock: 6.0,
-  sizePmi: 0.85, same: 1.35, noise: 0.92, minLow: 40, hold: 0.40, rich: 2,
+  sizePmi: 0.85, same: 1.35, noise: 0.92, minLow: 40, hold: 0.40, rich: 2, liveNoise: 2.0, liveOctNoise: 1.2,
 }
 
 export interface CorpusVoiceCtx {
   prevChord?: Chord | null
   sameGap?: number
   maxTop?: number
+  // swing and waltz: pick among good voicings more freely, as real pianists do (ballads and bossa stay calmer)
+  lively?: boolean
 }
 
 // Module-level scratch buffer for symmetric EMD (prev -> cur) to avoid per-call allocations
@@ -492,6 +525,11 @@ export function corpusVoice(
   const shapes = corpusShapes(c, next)
   if (shapes.length < 3) return null
   const T = CORPUS_TUNING
+  const noise = ctx?.lively ? T.liveNoise : T.noise
+  // the firm preferences (rich comping's fuller chords, a dominant keeping its colour) scale with the
+  // lively noise so they hold as firmly as at the 0.92 they were fitted with
+  const firm = ctx?.lively ? Math.max(1, T.liveNoise / 0.92) : 1
+  const octNoise = ctx?.lively ? T.liveOctNoise : T.octNoise
   const instLo = range ? Math.max(T.minLow, range[0]) : T.minLow
   const maxTop = ctx?.maxTop ?? 76
   const instHi = Math.min(range ? range[1] : 85, maxTop)
@@ -563,17 +601,17 @@ export function corpusVoice(
     let colorPen = 0
     if (checkColorLock) {
       if ((prevHasNat13 && !prevHasAlt13 && row.hasAlt13 && !row.hasNat13)
-        || (prevHasAlt13 && !prevHasNat13 && row.hasNat13 && !row.hasAlt13)) colorPen += T.colorLock
+        || (prevHasAlt13 && !prevHasNat13 && row.hasNat13 && !row.hasAlt13)) colorPen += T.colorLock * firm
       if ((prevHasNat9 && !prevHasAlt9 && row.hasAlt9 && !row.hasNat9)
-        || (prevHasAlt9 && !prevHasNat9 && row.hasNat9 && !row.hasAlt9)) colorPen += T.colorLock
+        || (prevHasAlt9 && !prevHasNat9 && row.hasNat9 && !row.hasAlt9)) colorPen += T.colorLock * firm
     }
     const sizeJumpPen = hasPrev ? T.sizeJump * Math.max(0, Math.abs(slen - prevLen) - 1) : 0
     const baseShapeCost = T.prior * row.prior
       + (pmiRow ? T.sizePmi * pmiRow[row.sizeIdx] : 0)
       + sizeJumpPen
       + colorPen
-      + (rich && slen < 5 ? T.rich : 0)
-      + Math.log(-Math.log(Math.max(1e-6, random()))) * T.noise
+      + (rich && slen < 5 ? T.rich * firm : 0)
+      + Math.log(-Math.log(Math.max(1e-6, random()))) * noise
 
     // Exact per-row negative credit bound so losing shapes exit before octave & EMD work
     // Cycle-of-4ths resolves prev7->cur3 (primary) and prev3->cur7; tritone sub resolves prev3->cur3 (primary) and prev7->cur7
@@ -687,7 +725,7 @@ export function corpusVoice(
 
       const octScore = T.home * hc + T.low * lc + T.anchor * anc
         + T.octTopMove * tm + T.octLowMove * lm + T.lead * symEmd + cliffPen + gtBonus + ovBonus
-        + (kMin < kMax ? Math.log(-Math.log(Math.max(1e-6, random()))) * T.octNoise : 0)
+        + (kMin < kMax ? Math.log(-Math.log(Math.max(1e-6, random()))) * octNoise : 0)
       if (octScore < bestOct) {
         bestOct = octScore
         chosenBase = base

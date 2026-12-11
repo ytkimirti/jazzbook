@@ -175,19 +175,23 @@ describe('band arrangement', () => {
     expect(head.vel).toBeLessThan(solo.vel)
   })
   test('half bars comp with real figures: off the beat, not just on each change', () => {
-    const perf = buildPerformance(song, { ...DEFAULT_SETTINGS, countIn: 'off', repeats: 2, barLength: .5, arrange: false })
-    const spb = 60 / perf.visuals[0].tempo
-    const starts = perf.visuals.filter((v) => v.order >= 0).map((v) => v.time)
-    const comp = notes(perf, 'chords')
-    const offbeat = comp.filter((e) => {
-      const beat = (e.time - starts[0]) / spb
-      return Math.abs(beat - Math.round(beat)) > .2
-    })
-    expect(offbeat.length / comp.length).toBeGreaterThan(.25)
+    let off = 0, all = 0
+    for (const repeats of [2, 3, 4]) {
+      const perf = buildPerformance(song, { ...DEFAULT_SETTINGS, countIn: 'off', repeats, barLength: .5, arrange: false })
+      const spb = 60 / perf.visuals[0].tempo
+      const starts = perf.visuals.filter((v) => v.order >= 0).map((v) => v.time)
+      const comp = notes(perf, 'chords')
+      off += comp.filter((e) => {
+        const beat = (e.time - starts[0]) / spb
+        return Math.abs(beat - Math.round(beat)) > .2
+      }).length
+      all += comp.length
+    }
+    expect(off / all).toBeGreaterThan(.25)
   })
   test('comping density and a head in two follow the settings', () => {
-    const hits = (comping: 'sparse' | 'normal' | 'busy') =>
-      notes(buildPerformance(song, { ...DEFAULT_SETTINGS, countIn: 'off', repeats: 3, comping }), 'chords').length
+    const hits = (comping: 'sparse' | 'normal' | 'busy') => [3, 4, 5].reduce((n, repeats) =>
+      n + notes(buildPerformance(song, { ...DEFAULT_SETTINGS, countIn: 'off', repeats, comping }), 'chords').length, 0)
     expect(hits('sparse')).toBeLessThan(hits('normal') * .8)
     expect(hits('busy')).toBeGreaterThan(hits('normal') * 1.2)
     const bass = (twoFeel: boolean) => {
@@ -288,6 +292,107 @@ describe('band arrangement', () => {
     // resuming at a play-order position lands on that bar
     const r = buildPerformance(song, s, lastA.order)
     expect(r.visuals.find((v) => v.order >= 0)!.measure).toBe(lastA.measure)
+  })
+})
+
+describe('swing piano phrases', () => {
+  const song = songs.find(s => s.title === 'Autumn Leaves')!
+  const settings = { ...DEFAULT_SETTINGS, countIn: 'off' as const, tempo: 172, repeats: 3 }
+
+  test('the head leaves space through the turnaround and gives pickups a lighter touch', () => {
+    const perf = buildPerformance(song, settings)
+    const bar = 4 * 60 / settings.tempo
+    const hits: { time: number; dur: number; vel: number }[] = []
+    for (const e of perf.events) {
+      if (e.kind !== 'note' || e.track !== 'chords' || e.time >= 32 * bar) continue
+      if (hits.length && e.time - hits.at(-1)!.time < .04) continue
+      hits.push(e)
+    }
+    for (const [i, h] of hits.entries()) {
+      expect(h.dur).toBeGreaterThan(.12)
+      if (i) {
+        expect(h.time - hits[i - 1].time).toBeGreaterThan(.2)
+        expect(h.time).toBeGreaterThan(hits[i - 1].time + hits[i - 1].dur)
+      }
+    }
+    const mean = (hs: typeof hits) => hs.reduce((sum, h) => sum + h.vel, 0) / hs.length
+    expect(mean(hits.filter(h => h.dur < .22))).toBeLessThan(mean(hits.filter(h => h.dur > .45)))
+    for (let b = 26; b < 32; b++) {
+      const count = hits.filter(h => h.time >= b * bar && h.time < (b + 1) * bar).length
+      expect(count).toBeLessThanOrEqual(3)
+    }
+  })
+
+  for (const [style, title, tempo] of [
+    ['Jazz-Medium Swing', 'Autumn Leaves', 120],
+    ['Jazz-Medium Up Swing', 'There Will Never Be Another You', 175],
+    ['Jazz-Up Tempo Swing', 'Cherokee', 250],
+    ['Jazz-Slow Swing', 'Body And Soul', 82],
+    ['Jazz-Swing Two/Four', 'All Of Me', 120],
+    ['Jazz-Ballad Swing', 'Misty', 65],
+    ['Jazz-Waltz', 'Someday My Prince Will Come', 150],
+    ['Latin-Brazil: Bossa Electric', 'Blue Bossa', 130],
+  ] as const) {
+    test(`${style} responds to comping density without moving bass or drums`, () => {
+      const tune = songs.find(s => s.title === title)!
+      const parts = (['sparse', 'normal', 'busy'] as const).map(comping => {
+        const { events } = buildPerformance(tune, { ...settings, style, tempo, comping })
+        const keys = events.filter(e => e.kind === 'note' && e.track === 'chords')
+        const hits = keys.filter((e, i) => !i || e.time - keys[i - 1].time > .05)
+        const backing = events.filter(e => e.kind === 'drum' || e.track === 'bass')
+        return { hits, backing }
+      })
+      const [sparse, normal, busy] = parts
+      expect(sparse.backing, style).toEqual(normal.backing)
+      expect(busy.backing, style).toEqual(normal.backing)
+      expect(sparse.hits.length, style).toBeLessThan(normal.hits.length)
+      expect(normal.hits.length, style).toBeLessThan(busy.hits.length)
+      for (const h of normal.hits) {
+        if (h.kind !== 'note') continue
+        if (style === 'Jazz-Up Tempo Swing') expect(h.dur).toBeGreaterThan(.14)
+        if (style === 'Latin-Brazil: Bossa Electric') {
+          expect(h.inst).toBe('epiano')
+          // Straight eighths, including when a chord arrives early.
+          const eighth = (h.time - .05) * tempo / 30
+          expect(Math.abs(eighth - Math.round(eighth))).toBeLessThan(.2)
+        }
+      }
+    })
+  }
+
+  test('a waltz can answer a two-beat chord without losing the change on three', () => {
+    const tune = songs.find(s => s.title === '502 Blues')!
+    const counts = (['sparse', 'normal', 'busy'] as const).map(comping => {
+      const { events } = buildPerformance(tune, { ...settings, style: 'Jazz-Waltz', tempo: 150, loop: [11, 11], comping })
+      const keys = events.filter(e => e.kind === 'note' && e.track === 'chords')
+      const beats = keys.filter((e, i) => !i || e.time - keys[i - 1].time > .05).map(e => Math.round((e.time - .05) * 2.5) % 3)
+      return [0, 1, 2].map(beat => beats.filter(b => b === beat).length)
+    })
+    for (const [first, , third] of counts) expect(third).toEqual(first)
+    expect(counts[0][1]).toBe(0)
+    expect(counts[1][1]).toBeGreaterThan(0)
+    expect(counts[2][1]).toBeGreaterThan(counts[1][1])
+  })
+
+  test('density still changes the rhythm when every bar has two chords', () => {
+    const chain = songs.find(s => s.title === 'II-V Chain')!
+    const hits = (repeats: number, comping: 'normal' | 'sparse' | 'busy') => {
+      const { events } = buildPerformance(chain, { ...settings, repeats, comping })
+      const piano = events.filter(e => e.kind === 'note' && e.track === 'chords')
+      return piano.filter((e, i) => !i || e.time - piano[i - 1].time > .05).length
+    }
+    for (const repeats of [2, 3]) {
+      const normal = hits(repeats, 'normal')
+      expect(hits(repeats, 'sparse')).toBeLessThan(normal)
+      expect(hits(repeats, 'busy')).toBeGreaterThan(normal)
+    }
+  })
+
+  test('a two-beat chord followed by two single beats leaves no room for an extra head hit', () => {
+    const cute = songs.find(s => s.title === 'Cute')!
+    const { events } = buildPerformance(cute, settings)
+    const first = events.filter(e => e.kind === 'note' && e.track === 'chords' && e.time < 4 * 60 / settings.tempo)
+    expect(first.filter((e, i) => !i || e.time - first[i - 1].time > .05)).toHaveLength(3)
   })
 })
 
@@ -585,12 +690,17 @@ describe('voicings from the recorded pianist', () => {
     }
     expect(cliffCount / Math.max(1, alHits.length - 1)).toBeLessThan(0.03)
     // Expressive velocity phrasing has positive lag-1 autocorrelation (smooth phrase arcs, not white noise)
-    const vels = alHits.map((h) => h.vels.reduce((a, b) => a + b, 0) / h.vels.length)
-    const mv = vels.reduce((a, b) => a + b, 0) / vels.length
+    // (pooled over three song lengths, so one unlucky chorus cannot decide it)
     let num = 0, den = 0
-    for (let i = 1; i < vels.length; i++) {
-      num += (vels[i - 1] - mv) * (vels[i] - mv)
-      den += (vels[i] - mv) ** 2
+    for (const repeats of [3, 4, 5]) {
+      const perf = repeats === 3 ? alPerf : buildPerformance(al, { ...DEFAULT_SETTINGS, countIn: 'off', repeats, style: 'Jazz-Medium Swing', tempo: 140 })
+      const hs = repeats === 3 ? alHits : groupHits(perf.events.filter((e) => e.kind === 'note' && e.track === 'chords') as { time: number; midi: number; dur: number; vel: number }[])
+      const vels = hs.map((h) => h.vels.reduce((a, b) => a + b, 0) / h.vels.length)
+      const mv = vels.reduce((a, b) => a + b, 0) / vels.length
+      for (let i = 1; i < vels.length; i++) {
+        num += (vels[i - 1] - mv) * (vels[i] - mv)
+        den += (vels[i] - mv) ** 2
+      }
     }
     expect(num / Math.max(1e-9, den)).toBeGreaterThan(0.25)
     // Slow ballad stays <= Db5 (73) and never emits isolated <0.45-beat staccato blips

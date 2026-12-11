@@ -89,8 +89,8 @@ export const KIT: Partial<Record<Drum, KitPiece>> = {
   hat: kit(
     'hh',
     [
-      ['closed_vl2_rr1', 'closed_vl2_rr2'],
-      ['closed_vl4_rr1', 'closed_vl4_rr2'],
+      ['closed_vl2_rr1', 'closed_vl2_rr2', 'closed_vl2_rr3', 'closed_vl2_rr4'],
+      ['closed_vl4_rr1', 'closed_vl4_rr2', 'closed_vl4_rr3', 'closed_vl4_rr4'],
     ],
     0.45,
   ),
@@ -99,11 +99,11 @@ export const KIT: Partial<Record<Drum, KitPiece>> = {
   ride: kit(
     'ride',
     [
-      ['ride_vl1_rr1', 'ride_vl1_rr2', 'ride_vl1_rr3'],
-      ['ride_vl2_rr1', 'ride_vl2_rr2', 'ride_vl2_rr3'],
-      ['ride_vl3_rr1', 'ride_vl3_rr2'],
+      ['ride_vl1_rr1', 'ride_vl1_rr2', 'ride_vl1_rr3', 'ride_vl1_rr4'],
+      ['ride_vl2_rr1', 'ride_vl2_rr2', 'ride_vl2_rr3', 'ride_vl2_rr4'],
+      ['ride_vl3_rr1', 'ride_vl3_rr2', 'ride_vl3_rr3', 'ride_vl3_rr4'],
     ],
-    3,
+    4.5,
   ),
   rideBell: kit('ride', [['bell_vl2_rr1', 'bell_vl2_rr2']], 2.2),
   crash: kit('crash', [['crash_vl2_rr1', 'crash_vl3_rr1']], 3.5),

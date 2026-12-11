@@ -193,6 +193,7 @@ export function reseed(n: number) {
   // Keep the walk deterministic when the piano or drummer consumes a different number of draws,
   // on its own stream (a hash of the seed, not the main sequence a few steps ahead).
   walkingSeed = ((Math.imul(seed, 0x9e3779b1) >>> 0) % 2147483646) + 1
+  walkSwell = 0
 }
 const pick = <T,>(a: T[]): T => a[Math.floor(rand() * a.length)]
 const hum = (v: number, random = rand) => Math.max(0.05, Math.min(1, v + (random() - 0.5) * 0.12))
@@ -246,6 +247,12 @@ function swing8(beat: number, tempo: number): number {
 // ---- bass helpers ----
 function root(c: Chord): number {
   return bassNote(c)
+}
+/** root, 3rd, 5th, 7th or the written bass note of the chord */
+function isChordTone(c: Chord, midi: number): boolean {
+  const t = chordTones(c.quality)
+  const rel = (((midi - bassNote({ ...c, bass: undefined })) % 12) + 12) % 12
+  return rel === 0 || rel === t.third || rel === t.fifth || rel === t.seventh || (((midi - bassNote(c)) % 12) + 12) % 12 === 0
 }
 function fifthOf(c: Chord): number {
   const t = chordTones(c.quality)
@@ -439,6 +446,12 @@ function swingBassLine(c: Chord, n: number, next: Chord | null, held: boolean, c
   return best.notes
 }
 
+// Walking feel, fitted to the Autumn Leaves play-along bassist at 172 bpm (from audio): repeat is how often a walking chord tone
+// is played twice (on top of the line's own repeats, about 9% in all), swell/vary/ghost shape the dynamics (a slow drift, per-note spread, ghosted offbeats), gap/gapVar the
+// space before the next note (beats), jit (seconds) how far a note strays from the beat.
+export const WALK_TUNING = { repeat: 0.05, swell: 0.08, vary: 0.2, ghost: 0.06, gap: 0.03, gapVar: 0.07, jit: 0.012 }
+let walkSwell = 0
+
 function walkingBass(m: MeasureInput, out: NoteEvent[], step = 1, tempo = 120, swing = false) {
   const beats = Math.floor(m.beats)
   const random = swing ? walkingRand : rand
@@ -474,14 +487,27 @@ function walkingBass(m: MeasureInput, out: NoteEvent[], step = 1, tempo = 120, s
     for (let k = 0; k < at.length; k++) {
       const t = at[k]
       const end = at[k + 1] ?? segs[i + 1]?.at[0] ?? beats
-      const v = hum(t === 0 ? 0.8 : t % 2 === 0 ? 0.76 : 0.72, random)
+      // a walking bassist leans on a chord tone now and then: the same chord tone twice, within one four-beat run of the line
+      // (never into a change, never three in a row, never a passing note held)
+      if (swing && step === 1 && k > 0 && k % 4 !== 0 && k < at.length - 1 && line[k - 1] !== line[k - 2] && isChordTone(c, line[k - 1]) && random() < WALK_TUNING.repeat) line[k] = line[k - 1]
+      let v: number
+      if (swing) {
+        // the line breathes: a slow swell over a few bars, each note a little different, an occasional ghosted offbeat
+        walkSwell = walkSwell * .93 + (random() - .5) * WALK_TUNING.swell
+        const ghost = step === 1 && t % 2 === 1 && random() < WALK_TUNING.ghost
+        v = ghost ? 0.42 + random() * .1 : Math.max(.3, Math.min(1, (t === 0 ? 0.8 : t % 2 === 0 ? 0.76 : 0.74) + walkSwell + (random() - .5) * WALK_TUNING.vary))
+      } else v = hum(t === 0 ? 0.8 : t % 2 === 0 ? 0.76 : 0.72, random)
       // now and then a swung "skip" note on the last beat, a ghosted repeat that kicks into the next chord
       const skip = end - t <= 1 && tempo < 210 && (swing
         ? random() < (t % 2 ? .052 : .012)
         : k === at.length - 1 && at.length > 1 && random() < .09)
-      const length = end - t - (swing ? .09 + .24 * random() : .08)
-      out.push({ t, d: skip ? (swing ? 0.51 : 0.55) : Math.max(0.3, length), notes: [line[k]], v, track: 'bass' })
-      if (skip) out.push({ t: swing8(t, tempo), d: 0.3, notes: [line[k]], v: v * 0.55, track: 'bass' })
+      // walking notes sit around the beat by feel (the downbeat and each change stay put), and ring almost into the next one (the recorded
+      // bassists keep about half the level to the end of the beat); a note leaves room for the next one coming in early
+      const jit = swing ? Math.min(.04, WALK_TUNING.jit * tempo / 60) : 0
+      const tt = t === 0 || k === 0 ? t : t + (random() + random() - 1) * jit
+      const length = end - tt - jit - (swing ? WALK_TUNING.gap + WALK_TUNING.gapVar * random() : .08)
+      out.push({ t: tt, d: skip ? (swing ? 0.51 : 0.55) : Math.max(0.3, length), notes: [line[k]], v, track: 'bass' })
+      if (skip) out.push({ t: swing8(t, tempo), d: 0.3 - jit, notes: [line[k]], v: v * 0.55, track: 'bass' })
       // a two-feel bass picks up into the next note on the swung "and" now and then
       if (step === 2 && end - t >= 2 && k === at.length - 1 && random() < 0.22) {
         out[out.length - 1].d = 1.5

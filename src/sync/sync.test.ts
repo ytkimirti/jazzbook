@@ -881,7 +881,7 @@ describe('8: bookkeeping is saved after the data it describes', () => {
   })
 
   test('flushPersist writes pending changes at once instead of after the delay', async () => {
-    const { indexedDB } = await import('fake-indexeddb')
+    const { indexedDB, IDBObjectStore } = await import('fake-indexeddb')
     const { get, set } = await import('idb-keyval')
     const g = globalThis as unknown as Record<string, unknown>
     g.indexedDB = indexedDB
@@ -917,6 +917,22 @@ describe('8: bookkeeping is saved after the data it describes', () => {
       await set('user', { ...concurrent, favorites: { ...concurrent.favorites, b1: 1 } })
       await store.flushPersist()
       expect((await get('user')).favorites).toMatchObject({ b1: expect.any(Number), b2: 2 })
+      // Fail the second put of Replace. Neither memory nor disk may change, even after Merge.
+      const before = store.getState()
+      const put = IDBObjectStore.prototype.put
+      try {
+        IDBObjectStore.prototype.put = function (value, key) {
+          if (key === 'prefs') throw new DOMException('storage full', 'QuotaExceededError')
+          return put.call(this, value, key)
+        }
+        await expect(store.saveData((u) => replaceWithBackup(u, emptyUser()), (p) => ({ ...p, theme: 'light' }))).rejects.toThrow('storage full')
+      } finally {
+        IDBObjectStore.prototype.put = put
+      }
+      expect(store.getState()).toBe(before)
+      expect(await get('user')).toEqual(before.user)
+      await store.saveData((u) => mergeBackup(u, emptyUser()))
+      expect((await get('user')).songs[ids[0]]).toEqual(before.user.songs[ids[0]])
     } finally {
       globalThis.fetch = realFetch
     }

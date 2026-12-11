@@ -1,7 +1,7 @@
 // Settings sections: optional account (sign in to sync) and backup/restore file.
 import { useEffect, useRef, useState } from 'react'
 import { saveFile, sharesFiles } from '../lib/saveFile'
-import { flushPersist, getState, mergePrefs, setPrefs, setUser, useStore } from '../state/store'
+import { getState, mergePrefs, saveData, useStore } from '../state/store'
 import { confirmSwitch, deleteAccount, deleteSyncedData, openProfile, requestPersistentStorage, signIn, signOut, syncNow, uploadAgain, useAccount, type Account as AccountState } from '../sync/account'
 import type { Backup } from '../sync/backup'
 import { dataSummary } from '../sync/session'
@@ -305,15 +305,22 @@ function Account() {
 function BackupSection({ onToast }: { onToast: (s: string) => void }) {
   const signedIn = useAccount().status === 'on'
   const [picked, setPicked] = useState<{ b: Backup; songs: number; playlists: number; favorites: number } | null>(null)
+  const [restoring, setRestoring] = useState(false)
   const restore = async (mode: 'merge' | 'replace') => {
-    const { mergeBackup, replaceWithBackup, restorePrefs } = await backup()
-    const b = picked!.b
-    setUser((u) => (mode === 'merge' ? mergeBackup(u, b.user) : replaceWithBackup(u, b.user)))
-    if (mode === 'replace') setPrefs((p) => mergePrefs(restorePrefs(p, b.prefs)))
+    if (!picked || restoring) return
+    setRestoring(true)
     try {
-      await flushPersist()
+      const { mergeBackup, replaceWithBackup, restorePrefs } = await backup()
+      const b = picked.b
+      await saveData(
+        (u) => mode === 'merge' ? mergeBackup(u, b.user) : replaceWithBackup(u, b.user),
+        mode === 'replace' ? (p) => mergePrefs(restorePrefs(p, b.prefs)) : undefined,
+      )
     } catch {
-      return // the app shows the storage error and offers a retry
+      onToast('Could not restore the backup. Check device storage and try again.')
+      return
+    } finally {
+      setRestoring(false)
     }
     requestPersistentStorage()
     setPicked(null)
@@ -330,6 +337,7 @@ function BackupSection({ onToast }: { onToast: (s: string) => void }) {
           Restore from File…
           <input
             type="file"
+            disabled={restoring}
             accept=".json,application/json"
             onChange={async (e) => {
               const f = e.target.files?.[0]
@@ -353,7 +361,7 @@ function BackupSection({ onToast }: { onToast: (s: string) => void }) {
           </p>
           <p className="muted small">Merge adds what's in the file and keeps everything already here. Replace makes this device match the file.</p>
           {signedIn && <p className="account-error">You're signed in: Replace also replaces the data on every device signed in to your account. Songs not in the file are deleted there too (their recordings stay on each device).</p>}
-          <div className="restore-actions">
+          <div className="restore-actions" inert={restoring} aria-busy={restoring}>
             <button className="btn primary" onClick={() => void restore('merge')}>
               Merge
             </button>

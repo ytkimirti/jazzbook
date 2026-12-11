@@ -202,7 +202,7 @@ export function ChartView({ song, transpose, notation, showAlt, spelling = 'auto
   const hiding = memorizeChorus !== null && memorizeChorus > 0
   const stages = useMemo(() => hiding ? memorizeStages(cells, showAlt, memorizeRange) : null, [hiding, cells, showAlt, memorizeRange])
   const [peek, setPeek] = useState<{ song: Song; chorus: number | null; cells: ReadonlySet<number> }>(() => ({ song, chorus: memorizeChorus, cells: new Set() }))
-  if (peek.song !== song || peek.chorus !== memorizeChorus) setPeek({ song, chorus: memorizeChorus, cells: new Set() })
+  if (peek.song.id !== song.id || peek.song.music !== song.music || peek.chorus !== memorizeChorus) setPeek({ song, chorus: memorizeChorus, cells: new Set() })
   const isHidden = (i: number) => memorizeChorus !== null && memorizeChorus >= (stages?.get(i) ?? Infinity) && !peek.cells.has(i)
   const reveal = (i: number) => setPeek((p) => ({ ...p, cells: new Set([...p.cells, i]) }))
   const rows = useMemo(() => {

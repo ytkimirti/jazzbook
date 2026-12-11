@@ -147,7 +147,7 @@ const pendingPrefs: ((p: AppPrefs) => AppPrefs)[] = []
 
 let saveTimer: number | undefined
 let queue = Promise.resolve()
-async function commit(edit?: (u: UserData) => UserData) {
+async function commit(edit?: (u: UserData) => UserData, editPrefs?: (p: AppPrefs) => AppPrefs) {
   const users = pendingUser.slice()
   const preferences = pendingPrefs.slice()
   if (!edit && !users.length && !preferences.length) return
@@ -162,8 +162,9 @@ async function commit(edit?: (u: UserData) => UserData) {
       for (const op of users) user = op(user)
       if (edit) user = edit(user)
       for (const op of preferences) prefs = op(prefs)
+      if (editPrefs) prefs = editPrefs(prefs)
       if (edit || users.length) store.put(user, 'user')
-      if (preferences.length) store.put(prefs, 'prefs')
+      if (editPrefs || preferences.length) store.put(prefs, 'prefs')
       await done
       return { user, prefs }
     } catch (error) {
@@ -179,6 +180,13 @@ async function commit(edit?: (u: UserData) => UserData) {
   state = { ...state, saveError: false }
   refresh(data)
   channel?.postMessage('saved')
+}
+/** A draft or restore is published only on success. A failure is never replayed on a later save. */
+export function saveData(edit: (u: UserData) => UserData, editPrefs?: (p: AppPrefs) => AppPrefs) {
+  if (!state.ready) return Promise.reject(new Error('Library is not ready'))
+  const result = queue.then(() => commit(edit, editPrefs))
+  queue = result.catch(() => {})
+  return result
 }
 function persist() {
   // never write before the stored data has been loaded, or the defaults would overwrite it
@@ -362,10 +370,7 @@ export function saveSong(song: Song, original?: Song, expected = original) {
       edited: { ...u.edited, [song.id]: now },
     }
   }
-  // An editor draft only enters the app (and sync) after the write succeeds.
-  const result = queue.then(() => commit(edit))
-  queue = result.catch(() => {})
-  return result
+  return saveData(edit)
 }
 
 export function importSongs(songs: Omit<Song, 'id'>[], playlistName?: string): string[] {

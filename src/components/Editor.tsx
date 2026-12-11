@@ -54,7 +54,10 @@ export function Editor({ song: initial, dirtyRef, onSave, onCancel, notation, sp
   const ta = useRef<HTMLTextAreaElement>(null)
   const touched = useRef(false)
   const { cells, errors } = useMemo(() => textToCells(text), [text])
-  const preview = useMemo<Song>(() => ({ ...song, ...meta, music: serializeMusic(cells) }), [song, meta, cells])
+  // Renaming an imported chart must not require rewriting unfamiliar notation.
+  const keepMusic = !!song.music && text === initialText
+  const invalidMusic = !keepMusic && errors.length > 0
+  const preview = useMemo<Song>(() => ({ ...song, ...meta, music: keepMusic ? song.music : serializeMusic(cells) }), [song, meta, cells, keepMusic])
   const dirty = text !== initialText || JSON.stringify(meta) !== JSON.stringify({ title: song.title, composer: song.composer, style: song.style, key: song.key, groove: song.groove, bpm: song.bpm, repeats: song.repeats })
 
   useEffect(() => {
@@ -81,9 +84,8 @@ export function Editor({ song: initial, dirtyRef, onSave, onCancel, notation, sp
 
   const invalidTempo = !!meta.bpm && (!Number.isInteger(meta.bpm) || meta.bpm < 20 || meta.bpm > 400)
   const save = async () => {
-    if (saving || invalidTempo || errors.length) return
-    const music = text === initialText && song.music ? song.music : preview.music
-    const next = { ...song, ...meta, title: meta.title.trim() || 'Untitled', music }
+    if (saving || invalidTempo || invalidMusic) return
+    const next = { ...preview, title: meta.title.trim() || 'Untitled' }
     dirtyRef.current = 'saving'
     setSaving(true)
     try {
@@ -125,7 +127,7 @@ export function Editor({ song: initial, dirtyRef, onSave, onCancel, notation, sp
           Cancel
         </button>
         <div className="editor-title">{song.music ? 'Edit Chart' : 'New Chart'}</div>
-        <button className="btn primary" onClick={save} disabled={saving || invalidTempo || !!errors.length || (!dirty && !!song.music)}>
+        <button className="btn primary" onClick={save} disabled={saving || invalidTempo || invalidMusic || (!dirty && !!song.music)}>
           {saving ? 'Saving…' : 'Save'}
         </button>
       </div>
@@ -216,7 +218,7 @@ export function Editor({ song: initial, dirtyRef, onSave, onCancel, notation, sp
             placeholder="[A] Cmaj7 | Am7 | Dm7 | G7 |"
           />
           {invalidTempo && <div className="editor-errors">Enter a whole tempo from 20 to 400 or leave it blank.</div>}
-          {errors.length > 0 && <div className="editor-errors">Not understood: {errors.slice(0, 8).join(', ')}</div>}
+          {invalidMusic && <div className="editor-errors">Not understood: {errors.slice(0, 8).join(', ')}</div>}
           <details className="help">
             <summary>How to write a chart</summary>
             <ul>

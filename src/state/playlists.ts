@@ -59,11 +59,10 @@ export function removeSongs(u: UserData, id: string, songIds: string[]): UserDat
   return edit(u, id, (p) => ({ ...p, songs: p.songs.filter((s) => !drop.has(s)) }))
 }
 
-/** the songs all in the playlist: take them out; otherwise add the missing ones */
-export function toggleSongs(u: UserData, id: string, songIds: string[]): UserData {
-  const pl = u.playlists.find((p) => p.id === id)
-  if (!pl || !songIds.length) return u
-  return songIds.every((s) => pl.songs.includes(s)) ? removeSongs(u, id, songIds) : addSongs(u, id, songIds)
+/** Decide add or remove from the list on screen, before replaying on newer data. */
+export function songToggle(playlist: Playlist, songIds: string[]) {
+  const action = songIds.every((s) => playlist.songs.includes(s)) ? removeSongs : addSongs
+  return (u: UserData) => action(u, playlist.id, songIds)
 }
 
 /**
@@ -85,14 +84,14 @@ export function restoreSongs(u: UserData, id: string, before: string[], removed:
 }
 
 /** move `fromSong` to where `toSong` is: after it when moving down, before it when moving up */
-export function moveSong(u: UserData, id: string, fromSong: string, toSong: string): UserData {
-  return edit(u, id, (p) => {
+export function songMove(playlist: Playlist, fromSong: string, toSong: string) {
+  const after = playlist.songs.indexOf(fromSong) < playlist.songs.indexOf(toSong)
+  return (u: UserData) => edit(u, playlist.id, (p) => {
     const from = p.songs.indexOf(fromSong)
-    const to = p.songs.indexOf(toSong)
-    if (from < 0 || to < 0 || from === to) return p
+    if (from < 0 || fromSong === toSong || !p.songs.includes(toSong)) return p
     const songs = [...p.songs]
     songs.splice(from, 1)
-    songs.splice(to, 0, fromSong)
+    songs.splice(songs.indexOf(toSong) + Number(after), 0, fromSong)
     return { ...p, songs }
   })
 }

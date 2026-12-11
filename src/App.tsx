@@ -1188,7 +1188,7 @@ export default function App() {
           <SongList
             songs={currentList.songs}
             sort={currentList.sorted ? prefs.sort : null}
-            onSort={(k) => setPrefs((p) => ({ ...p, sort: { key: k, dir: p.sort.key === k ? ((-p.sort.dir) as 1 | -1) : 1 } }))}
+            onSort={(k) => setPrefs((p) => ({ ...p, sort: { key: k, dir: prefs.sort.key === k ? ((-prefs.sort.dir) as 1 | -1) : 1 } }))}
             selected={route.song}
             multi={multi}
             onSelect={pickSong}
@@ -1288,7 +1288,7 @@ export default function App() {
                 title="Memorize mode"
                 aria-label="Memorize mode"
                 aria-pressed={prefs.memorize}
-                onClick={() => setPrefs((p) => ({ ...p, memorize: !p.memorize }))}
+                onClick={() => setPrefs((p) => ({ ...p, memorize: !prefs.memorize }))}
               >
                 <svg viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
                   <path fill="none" d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" />

@@ -35,21 +35,24 @@ describe('playlists', () => {
 
   test('toggle adds the missing songs unless all are in', () => {
     let u = pl.create(user(), 'p', 'x', ['a'])
-    u = pl.toggleSongs(u, 'p', ['a', 'b'])
+    const add = pl.songToggle(u.playlists[0], ['a', 'b'])
+    u = add(add(u))
     expect(songsOf(u)).toEqual(['a', 'b'])
-    u = pl.toggleSongs(u, 'p', ['a', 'b'])
+    const remove = pl.songToggle(u.playlists[0], ['a', 'b'])
+    u = remove(remove(u))
     expect(songsOf(u)).toEqual([])
-    u = pl.toggleSongs(u, 'p', ['c'])
+    u = pl.songToggle(u.playlists[0], ['c'])(u)
     expect(songsOf(u)).toEqual(['c'])
   })
 
   test('move down lands after the target, move up before it', () => {
     const u = pl.create(user(), 'p', 'x', ['a', 'b', 'c', 'd'])
-    expect(songsOf(pl.moveSong(u, 'p', 'a', 'c'))).toEqual(['b', 'c', 'a', 'd'])
-    expect(songsOf(pl.moveSong(u, 'p', 'd', 'b'))).toEqual(['a', 'd', 'b', 'c'])
-    expect(songsOf(pl.moveSong(u, 'p', 'a', 'd'))).toEqual(['b', 'c', 'd', 'a'])
-    expect(songsOf(pl.moveSong(u, 'p', 'b', 'b'))).toEqual(['a', 'b', 'c', 'd'])
-    expect(songsOf(pl.moveSong(u, 'p', 'zz', 'b'))).toEqual(['a', 'b', 'c', 'd'])
+    const move = pl.songMove(u.playlists[0], 'a', 'c')
+    expect(songsOf(move(move(u)))).toEqual(['b', 'c', 'a', 'd'])
+    expect(songsOf(pl.songMove(u.playlists[0], 'd', 'b')(u))).toEqual(['a', 'd', 'b', 'c'])
+    expect(songsOf(pl.songMove(u.playlists[0], 'a', 'd')(u))).toEqual(['b', 'c', 'd', 'a'])
+    expect(songsOf(pl.songMove(u.playlists[0], 'b', 'b')(u))).toEqual(['a', 'b', 'c', 'd'])
+    expect(songsOf(pl.songMove(u.playlists[0], 'zz', 'b')(u))).toEqual(['a', 'b', 'c', 'd'])
   })
 
   test('rename ignores blank names', () => {

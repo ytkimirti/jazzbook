@@ -425,10 +425,11 @@ export function markViewed(id: string) {
 }
 
 export function toggleFavorite(id: string) {
+  const remove = !!state.user.favorites[id]
   const now = Date.now()
   setUser((u) => {
     const favorites = { ...u.favorites }
-    if (favorites[id]) delete favorites[id]
+    if (remove) delete favorites[id]
     else favorites[id] = now
     return { ...u, favorites }
   })
@@ -459,14 +460,16 @@ export function removeFromPlaylist(id: string, songIds: string | string[]) {
   setUser((u) => pl.removeSongs(u, id, typeof songIds === 'string' ? [songIds] : songIds))
 }
 export function togglePlaylistSongs(id: string, songIds: string[]) {
-  setUser((u) => pl.toggleSongs(u, id, songIds))
+  const playlist = state.user.playlists.find((p) => p.id === id)
+  if (playlist && songIds.length) setUser(pl.songToggle(playlist, songIds))
 }
 /** undo removing `removed` from a playlist that held `before` */
 export function restorePlaylistSongs(id: string, before: string[], removed: string[]) {
   setUser((u) => pl.restoreSongs(u, id, before, removed))
 }
 export function movePlaylistSong(id: string, fromSong: string, toSong: string) {
-  setUser((u) => pl.moveSong(u, id, fromSong, toSong))
+  const playlist = state.user.playlists.find((p) => p.id === id)
+  if (playlist) setUser(pl.songMove(playlist, fromSong, toSong))
 }
 /** a user copy of a playlist (built-in or not); returns the new id */
 export function duplicatePlaylist(source: Playlist): string {

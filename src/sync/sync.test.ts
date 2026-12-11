@@ -912,7 +912,11 @@ describe('8: bookkeeping is saved after the data it describes', () => {
       await expect(store.saveSong(clash, original)).rejects.toBeInstanceOf(store.SongConflict)
       await store.saveSong(clash, original, latest)
       expect(store.songById(ids[0])).toMatchObject({ title: 'New', music: clash.music })
-      expect((await get('user')).favorites).toEqual({ b2: 2 })
+      store.toggleFavorite('b1')
+      const concurrent = await get('user')
+      await set('user', { ...concurrent, favorites: { ...concurrent.favorites, b1: 1 } })
+      await store.flushPersist()
+      expect((await get('user')).favorites).toMatchObject({ b1: expect.any(Number), b2: 2 })
     } finally {
       globalThis.fetch = realFetch
     }

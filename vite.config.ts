@@ -43,7 +43,8 @@ export default defineConfig({
         ],
       },
       workbox: {
-        // app, library and every instrument and drum sample (~7 MB) so any song plays offline
+        // Keep unlayered piano and bass files too. The new worker can take over an open tab
+        // still running the previous player, which requests those URLs until reload.
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}', 'data/library.json', 'samples/**/*.mp3'],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         navigateFallbackDenylist: [/^\/samples\//, /^\/data\//, /^\/api\//, /^\/privacy/],

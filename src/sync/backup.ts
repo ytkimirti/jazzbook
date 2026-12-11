@@ -41,7 +41,12 @@ export function parseBackup(text: string): Backup {
   if (typeof d.v !== 'number' || d.v > BACKUP_VERSION) throw new Error('This backup was made by a newer version of Jazzbook. Reload the app and try again.')
   const u = d.user
   const songs: Record<string, Song> = {}
-  if (isObj(u.songs)) for (const [id, s] of Object.entries(u.songs)) if (isSong(s) && s.id === id) songs[id] = s as unknown as Song
+  if (isObj(u.songs)) for (const [id, s] of Object.entries(u.songs)) if (isSong(s, true) && s.id === id) {
+    // Local backups include charts too large for sync. Old files can omit metadata.
+    const raw = s as unknown as Song
+    songs[id] = { transpose: 0, bpm: 0, repeats: 0, groove: '', ...s, title: raw.title, music: raw.music,
+      composer: raw.composer ?? '', style: raw.style ?? '', key: raw.key ?? 'C' }
+  }
   const playlists: Playlist[] = []
   if (Array.isArray(u.playlists))
     for (const p of u.playlists)
@@ -92,17 +97,22 @@ export function mergeBackup(local: UserData, b: UserData): UserData {
   })
   for (const p of b.playlists) if (!playlists.some((x) => x.id === p.id)) playlists.push(p)
   const songPrefs = { ...b.songPrefs, ...local.songPrefs }
+  // A merge must never hide an active local chart. Only newly added songs
+  // inherit the backup's trash status. Permanent removals belong to Replace.
+  const trash = { ...local.trash }
+  for (const [id, at] of Object.entries(b.trash)) {
+    if (!local.songs[id] && b.songs[id] && !id.startsWith('b')) trash[id] = at
+  }
   return {
     ...local,
     songs,
     playlists,
     songPrefs,
-    trash: maxMerge(local.trash, b.trash),
+    trash,
     viewed: maxMerge(local.viewed, b.viewed),
     edited: maxMerge(local.edited, b.edited),
     imported: maxMerge(local.imported, b.imported),
     favorites: maxMerge(local.favorites, b.favorites),
-    deleted: maxMerge(local.deleted, b.deleted),
   }
 }
 

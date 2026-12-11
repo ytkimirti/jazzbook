@@ -71,6 +71,14 @@ describe('parseLinks', () => {
     expect(p.songs[0]).toMatchObject({ title: 'Stella By Starlight - Slasherized', composer: 'Victor Young', style: 'Medium Swing', key: 'Bb' })
   })
 
+  test('empty composer and style fields are not playlist separators', () => {
+    const songs = [{ ...SONG, composer: '', style: '' }, SONG, { ...SONG, composer: '' }]
+    const [p] = parseLinks([encodeLink(songs, 'A = B')])
+    expect(p.songs.map((s) => s.title)).toEqual(['A', 'A', 'A'])
+    expect(p.songs[0].music).toBe(SONG.music)
+    expect(p.name).toBe('A = B')
+  })
+
   test('a playlist link keeps its name and every song', () => {
     const link = encodeLink([SONG, { ...SONG, title: 'Second' }], 'My Gig')
     const [p] = parseLinks(findLinks(`here: ${link}`))

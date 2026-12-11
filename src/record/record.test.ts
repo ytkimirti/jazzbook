@@ -252,6 +252,16 @@ describe('storage', () => {
     expect(await store.file(a.id, 'main')).toBeUndefined()
     expect(changes).toBe(4)
   })
+  test('concurrent metadata changes merge and never revive deleted takes', async () => {
+    const kv = memoryKV()
+    const store = new TakeStore(kv)
+    await kv.set('m:a', { id: 'a', offset: 0 })
+    await Promise.all([store.update('a', { offset: 10 }), store.update('a', { mainLag: 0.1 })])
+    expect(await kv.get('m:a')).toEqual({ id: 'a', offset: 10, mainLag: 0.1 })
+    await Promise.all([store.update('a', { offset: 20 }), store.remove('a')])
+    expect(await kv.keys()).toEqual([])
+  })
+
   test('a take whose files failed to save is not listed', async () => {
     const kv = memoryKV()
     const store = new TakeStore({

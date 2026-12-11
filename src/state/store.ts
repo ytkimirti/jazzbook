@@ -1,5 +1,5 @@
 // App state: built-in library + user data persisted in IndexedDB.
-import { get, set } from 'idb-keyval'
+import { createStore, getMany, promisifyRequest } from 'idb-keyval'
 import { useSyncExternalStore } from 'react'
 import { CLICK_SOUNDS } from '../audio/drums'
 import { DEFAULT_SETTINGS, type PlaySettings } from '../audio/engine'
@@ -63,6 +63,7 @@ export interface UserData {
 export interface State {
   ready: boolean
   loadError?: boolean
+  saveError?: boolean
   builtin: Song[]
   builtinPlaylists: Playlist[]
   user: UserData
@@ -123,48 +124,86 @@ export function useStore<T>(sel: (s: State) => T): T {
 
 // other tabs/windows: reload from storage when one of them saves
 const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('changes-sync') : null
-channel?.addEventListener('message', async () => {
-  if (!state.ready) return
-  const [user, prefs] = await Promise.all([get<UserData>('user'), get<AppPrefs>('prefs')])
-  // replay changes this tab hasn't saved yet on top of the other tab's data
-  let u: UserData = { ...EMPTY_USER, ...(user ?? {}) }
-  for (const op of pendingUser) u = op(u)
-  let p = mergePrefs(prefs)
-  for (const op of pendingPrefs) p = op(p)
-  state = { ...state, user: u, prefs: p }
+const storage = createStore('keyval-store', 'keyval')
+async function readData() {
+  const [user, prefs] = await getMany(['user', 'prefs'], storage) as [UserData | undefined, AppPrefs | undefined]
+  return { user: { ...EMPTY_USER, ...user }, prefs: mergePrefs(prefs) }
+}
+function refresh(data: Pick<State, 'user' | 'prefs'>) {
+  let { user, prefs } = data
+  for (const op of pendingUser) user = op(user)
+  for (const op of pendingPrefs) prefs = op(prefs)
+  state = { ...state, user, prefs }
   invalidate()
   emit()
+}
+channel?.addEventListener('message', () => {
+  if (!state.ready) return
+  // Keep reads in order with this tab's commits so an older read can't replace a newer save.
+  queue = queue.then(readData).then(refresh).catch(() => {})
 })
-let pendingUser: ((u: UserData) => UserData)[] = []
-let pendingPrefs: ((p: AppPrefs) => AppPrefs)[] = []
+const pendingUser: ((u: UserData) => UserData)[] = []
+const pendingPrefs: ((p: AppPrefs) => AppPrefs)[] = []
 
 let saveTimer: number | undefined
-let saving: Promise<void> = Promise.resolve()
-function save() {
-  saveTimer = undefined
-  pendingUser = []
-  pendingPrefs = []
-  saving = Promise.all([set('user', state.user), set('prefs', state.prefs)]).then(() => {
-    channel?.postMessage('saved')
+let queue = Promise.resolve()
+async function commit(edit?: (u: UserData) => UserData) {
+  const users = pendingUser.slice()
+  const preferences = pendingPrefs.slice()
+  if (!edit && !users.length && !preferences.length) return
+  // IndexedDB serializes read-write transactions across tabs. Replay only this tab's
+  // edits on top of the latest committed version, keeping them queued until commit.
+  const data = await storage('readwrite', async (store) => {
+    const done = promisifyRequest(store.transaction)
+    try {
+      const [u, p] = await Promise.all([promisifyRequest(store.get('user')), promisifyRequest(store.get('prefs'))])
+      let user: UserData = { ...EMPTY_USER, ...u }
+      let prefs = mergePrefs(p)
+      for (const op of users) user = op(user)
+      if (edit) user = edit(user)
+      for (const op of preferences) prefs = op(prefs)
+      if (edit || users.length) store.put(user, 'user')
+      if (preferences.length) store.put(prefs, 'prefs')
+      await done
+      return { user, prefs }
+    } catch (error) {
+      if (store.transaction.error === null) {
+        try { store.transaction.abort() } catch { /* already aborted */ }
+      }
+      await done.catch(() => {})
+      throw error
+    }
   })
-  return saving
+  pendingUser.splice(0, users.length)
+  pendingPrefs.splice(0, preferences.length)
+  state = { ...state, saveError: false }
+  refresh(data)
+  channel?.postMessage('saved')
 }
 function persist() {
   // never write before the stored data has been loaded, or the defaults would overwrite it
   if (!state.ready) return
   clearTimeout(saveTimer)
-  saveTimer = window.setTimeout(() => void save(), 300)
+  saveTimer = window.setTimeout(saveInBackground, 300)
 }
 /** Writes pending changes now instead of after the short delay (sync saves its bookkeeping after this). */
 export function flushPersist(): Promise<void> {
-  if (saveTimer === undefined) return saving
   clearTimeout(saveTimer)
-  return save()
+  saveTimer = undefined
+  const result = queue.then(() => commit())
+  queue = result.catch(() => {
+    state = { ...state, saveError: true }
+    emit()
+  })
+  return result
+}
+function saveInBackground() {
+  void flushPersist().catch(() => {}) // saveError offers a retry
 }
 // a closing or hidden page may never run the delayed save
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
-  window.addEventListener('pagehide', () => void flushPersist())
-  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && void flushPersist())
+  window.addEventListener('pagehide', saveInBackground)
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && saveInBackground())
 }
 
 type SavedPrefs = Partial<Omit<AppPrefs, 'play'>> & {
@@ -263,7 +302,7 @@ async function load() {
     playlists: { id?: string; name: string; songs: number[]; source?: string; sourceLabel?: string; note?: string; about?: string[]; sources?: { label: string; url: string }[] }[]
   }
   // read saved data after the download so a save from another tab meanwhile isn't lost
-  const [user, prefs] = await Promise.all([get<UserData>('user'), get<AppPrefs>('prefs')])
+  const { user, prefs } = await readData()
   const builtin: Song[] = lib.songs.map((r) => ({
     id: r[9],
     title: r[0],
@@ -291,8 +330,8 @@ async function load() {
     ready: true,
     builtin,
     builtinPlaylists,
-    user: { ...EMPTY_USER, ...(user ?? {}) },
-    prefs: mergePrefs(prefs),
+    user,
+    prefs,
   }
   invalidate()
   emit()
@@ -300,35 +339,45 @@ async function load() {
 
 // ---- actions ----
 
-export function saveSong(song: Song, opts: { imported?: boolean } = {}) {
-  setUser((u) => ({
-    ...u,
-    songs: { ...u.songs, [song.id]: song },
-    edited: opts.imported ? u.edited : { ...u.edited, [song.id]: Date.now() },
-    imported: opts.imported ? { ...u.imported, [song.id]: Date.now() } : u.imported,
-  }))
+export function saveSong(song: Song, original?: Song) {
+  const now = Date.now()
+  const changes = Object.fromEntries(Object.entries(song).filter(([k, v]) => !original || original[k as keyof Song] !== v))
+  const edit = (u: UserData) => {
+    const current = u.songs[song.id] ?? state.builtin.find((s) => s.id === song.id)
+    const saved = original && current ? { ...current, ...changes } : song
+    return {
+      ...u,
+      songs: { ...u.songs, [song.id]: saved },
+      edited: { ...u.edited, [song.id]: now },
+    }
+  }
+  // An editor draft only enters the app (and sync) after the write succeeds.
+  const result = queue.then(() => commit(edit))
+  queue = result.catch(() => {})
+  return result
 }
 
 export function importSongs(songs: Omit<Song, 'id'>[], playlistName?: string): string[] {
-  const ids: string[] = []
+  const ids = songs.map(() => newId())
+  const playlist = playlistName && songs.length ? { id: newId(), name: playlistName } : null
+  const now = Date.now()
   setUser((u) => {
     const next = { ...u.songs }
     const imported = { ...u.imported }
-    const now = Date.now()
-    for (const s of songs) {
-      const id = newId()
+    songs.forEach((s, i) => {
+      const id = ids[i]
       next[id] = { ...s, id }
       imported[id] = now
-      ids.push(id)
-    }
+    })
     const withSongs = { ...u, songs: next, imported }
-    return playlistName && songs.length > 1 ? pl.create(withSongs, newId(), playlistName, ids, state.builtinPlaylists) : withSongs
+    return playlist ? pl.create(withSongs, playlist.id, playlist.name, ids, state.builtinPlaylists) : withSongs
   })
   return ids
 }
 
 export function trashSong(id: string) {
-  setUser((u) => ({ ...u, trash: { ...u.trash, [id]: Date.now() } }))
+  const now = Date.now()
+  setUser((u) => ({ ...u, trash: { ...u.trash, [id]: now } }))
 }
 export function restoreSong(id: string) {
   setUser((u) => {
@@ -338,12 +387,13 @@ export function restoreSong(id: string) {
   })
 }
 export function deleteForever(id: string) {
+  const now = Date.now()
   setUser((u) => {
     const trash = { ...u.trash }
     delete trash[id]
     const songs = { ...u.songs }
     delete songs[id]
-    const deleted = id.startsWith('b') ? { ...u.deleted, [id]: Date.now() } : u.deleted
+    const deleted = id.startsWith('b') ? { ...u.deleted, [id]: now } : u.deleted
     return { ...u, trash, songs, deleted, playlists: u.playlists.map((p) => ({ ...p, songs: p.songs.filter((s) => s !== id) })) }
   })
 }
@@ -358,15 +408,17 @@ export function revertSong(id: string) {
 }
 
 export function markViewed(id: string) {
+  const now = Date.now()
   if (!songById(id)) return
-  setUser((u) => ({ ...u, viewed: { ...u.viewed, [id]: Date.now() } }))
+  setUser((u) => ({ ...u, viewed: { ...u.viewed, [id]: now } }))
 }
 
 export function toggleFavorite(id: string) {
+  const now = Date.now()
   setUser((u) => {
     const favorites = { ...u.favorites }
     if (favorites[id]) delete favorites[id]
-    else favorites[id] = Date.now()
+    else favorites[id] = now
     return { ...u, favorites }
   })
 }

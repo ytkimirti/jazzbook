@@ -1,5 +1,5 @@
 // The browser's takes store: IndexedDB through idb-keyval, in a database of its own.
-import { createStore, del, get, getMany, keys, set } from 'idb-keyval'
+import { createStore, del, get, getMany, keys, promisifyRequest, set } from 'idb-keyval'
 import { memoryKV, TakeStore, type KV } from './storage'
 
 function idbKV(): KV {
@@ -7,6 +7,11 @@ function idbKV(): KV {
   return {
     get: (k) => get(k, store),
     set: (k, v) => set(k, v, store),
+    patchMeta: (k, patch) => store('readwrite', async (s) => {
+      const current = await promisifyRequest(s.get(k))
+      if (current) s.put({ ...current, ...patch }, k)
+      await promisifyRequest(s.transaction)
+    }),
     del: (k) => del(k, store),
     keys: async () => (await keys(store)).map(String),
     getMany: (ks) => getMany(ks, store),

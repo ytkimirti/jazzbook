@@ -30,6 +30,7 @@ import {
   deletePlaylist,
   duplicatePlaylist,
   getState,
+  flushPersist,
   init,
   importSongs,
   markViewed,
@@ -62,8 +63,7 @@ interface Route {
 }
 
 function parseHash(): Route {
-  const h = decodeURIComponent(location.hash.slice(1))
-  const p = new URLSearchParams(h)
+  const p = new URLSearchParams(location.hash.slice(1))
   return { list: (p.get('l') as ListId) || 'all', song: p.get('s'), edit: p.get('e') === '1' }
 }
 function routeHash(r: Route): string {
@@ -75,10 +75,17 @@ function routeHash(r: Route): string {
   return s ? '#' + s : '#'
 }
 
-function useRoute(): [Route, (r: Partial<Route>, replace?: boolean) => void] {
+function useRoute(dirty: { current: boolean }): [Route, (r: Partial<Route>, replace?: boolean) => void] {
   const [route, setRoute] = useState(parseHash)
   useEffect(() => {
-    const h = () => setRoute(parseHash())
+    const h = (event: HashChangeEvent) => {
+      if (dirty.current && !confirm('Discard your changes?')) {
+        history.pushState({ app: true, edit: true }, '', event.oldURL)
+        return
+      }
+      dirty.current = false
+      setRoute(parseHash())
+    }
     window.addEventListener('hashchange', h)
     return () => window.removeEventListener('hashchange', h)
   }, [])
@@ -127,7 +134,9 @@ export default function App() {
   const user = useStore((s) => s.user)
   const prefs = useStore((s) => s.prefs)
   const builtinPlaylists = useStore((s) => s.builtinPlaylists)
-  const [route, go] = useRoute()
+  const saveError = useStore((s) => s.saveError)
+  const dirty = useRef(false)
+  const [route, go] = useRoute(dirty)
   const [query, setQuery] = useState('')
   const queryRef = useRef(query)
   queryRef.current = query
@@ -175,9 +184,16 @@ export default function App() {
 
   // theme
   useEffect(() => {
-    const t = prefs.theme === 'auto' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : prefs.theme
-    document.documentElement.dataset.theme = t
-    document.querySelector('meta[name=theme-color]')?.setAttribute('content', t === 'light' ? '#f4f4f2' : '#1e1e1e')
+    const light = matchMedia('(prefers-color-scheme: light)')
+    const update = () => {
+      const t = prefs.theme === 'auto' ? (light.matches ? 'light' : 'dark') : prefs.theme
+      document.documentElement.dataset.theme = t
+      document.querySelector('meta[name=theme-color]')?.setAttribute('content', t === 'light' ? '#f4f4f2' : '#1e1e1e')
+    }
+    update()
+    if (prefs.theme !== 'auto') return
+    light.addEventListener('change', update)
+    return () => light.removeEventListener('change', update)
   }, [prefs.theme])
 
   useEffect(() => {
@@ -196,11 +212,12 @@ export default function App() {
       try {
         const link = decodeURIComponent(m[1])
         const { name, songs } = parseLink(link)
+        if (!songs.length) throw new Error('Empty link')
         const ids = importSongs(songs, name)
         go({ list: 'imported', song: ids[0] ?? null }, true)
         setToast(`Imported ${songs.length} song${songs.length === 1 ? '' : 's'}`)
       } catch {
-        history.replaceState(null, '', '#')
+        go({ list: 'all', song: null, edit: false }, true)
         setToast('Could not read the shared link')
       }
     }
@@ -221,7 +238,7 @@ export default function App() {
   }, [ready, route.list, builtinPlaylists, go, setToast])
 
   // freeze the Last Viewed order while browsing it, so arrow keys don't bounce
-  const viewedSnapshot = useMemo(() => (route.list === 'viewed' ? { ...getState().user.viewed } : null), [route.list])
+  const viewedSnapshot = useMemo(() => (route.list === 'viewed' ? { ...getState().user.viewed } : null), [route.list, ready])
 
   const lists = useMemo(() => {
     const all = allSongs().filter((s) => !user.deleted[s.id])
@@ -270,7 +287,7 @@ export default function App() {
   const libraryHasMatch = useMemo(() => !!query.trim() && filterSongs(lists.live, query).length > 0, [lists, query])
   const importForum = useCallback(
     (songs: Omit<Song, 'id'>[], name: string, asked: string) => {
-      const ids = importSongs(songs, name || undefined)
+      const ids = importSongs(songs, songs.length > 1 ? name : undefined)
       // the user moved on while it loaded: add it without leaving their new search
       if (queryRef.current === asked) {
         setQuery('')
@@ -324,8 +341,8 @@ export default function App() {
   // an edit can change the bars, so a selection does not survive it
   useEffect(() => {
     setLoop(null)
-    if (player.playing && player.settings.loop) player.stop()
-  }, [song?.music])
+    if (player.playing) player.stop()
+  }, [song?.id, song?.music])
   const settings: PlaySettings = useMemo(
     () => ({
       ...prefs.play,
@@ -450,11 +467,12 @@ export default function App() {
         if (input) input.focus()
         else {
           setLibraryHidden(false)
-          requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.search input')?.focus())
+          if (!wide && route.song) go({ song: null })
+          requestAnimationFrame(() => [...document.querySelectorAll<HTMLInputElement>('.search input')].find((x) => x.offsetParent)?.focus())
         }
       } else if ((e.key === 'Backspace' || e.key === 'Delete') && userPl && !e.altKey) {
         // remove the picked songs on screen (or the open one) from your playlist
-        const ids = multi.size ? multiIds : route.song && userPl.songs.includes(route.song) ? [route.song] : []
+        const ids = multi.size ? multiIds : route.song && visibleList.some((s) => s.id === route.song) ? [route.song] : []
         if (!ids.length) return
         e.preventDefault()
         removeSongs(ids)
@@ -464,7 +482,7 @@ export default function App() {
     }
     window.addEventListener('keydown', h)
     return () => window.removeEventListener('keydown', h)
-  }, [ps.playing, play, stop, visibleList, route, go, changeSettings, settings.transpose, picker, plMenu, dialog, installOpen, menu, overlay, closeOverlay, multi, multiIds, userPl, query, removeSongs])
+  }, [ps.playing, play, stop, visibleList, route, go, wide, changeSettings, settings.transpose, picker, plMenu, dialog, installOpen, menu, overlay, closeOverlay, multi, multiIds, userPl, query, removeSongs])
 
   const measures = useMemo(() => (song ? buildMeasures(parseMusic(song.music)) : []), [song])
   const order = useMemo(() => formOrder(measures, settings.repeats), [measures, settings.repeats])
@@ -490,7 +508,9 @@ export default function App() {
         if (mi === undefined) break
         const rc = resolvedChords(measures, mi)
         const beat = k === visual.order ? visual.beat : Infinity
-        for (const x of rc) if (x.beat * settings.barLength <= beat + 1e-6 && x.chord) c = x.chord
+        const active = rc.findLast((x) => x.beat * settings.barLength <= beat + 1e-6)
+        if (active && !active.chord) return null
+        c = active?.chord ?? undefined
       }
     } else if (!visual) c = cells.find((x) => x.chord)?.chord
     else return null
@@ -579,9 +599,14 @@ export default function App() {
       { label: 'Edit Chart', action: () => go({ song: s.id, edit: true }), sep: items.length > 0 },
       {
         label: 'Duplicate',
-        action: () => {
+        action: async () => {
           const id = newId()
-          saveSong({ ...s, id, title: s.title + ' (copy)' })
+          try {
+            await saveSong({ ...s, id, title: s.title + ' (copy)' })
+          } catch {
+            setToast('Could not save the copy. Check device storage.')
+            return
+          }
           go({ song: id })
         },
       },
@@ -647,7 +672,13 @@ export default function App() {
     if (rename) setRenaming(id)
     return id
   }
-  const playlistSongs = (p: Playlist) => p.songs.map((id) => songById(id)).filter((x): x is Song => !!x)
+  const sharePlaylist = (p: Playlist) => {
+    const { user } = getState()
+    const current = p.builtin ? p : user.playlists.find((x) => x.id === p.id)
+    const songs = current?.songs.filter((id) => !user.trash[id] && !user.deleted[id]).map(songById).filter((x): x is Song => !!x)
+    if (!current || !songs?.length) return setToast('No songs to share')
+    return copyShare(songs, current.name)
+  }
   const playlistMenu = (p: Playlist, x: number, y: number, skip: string[] = []) => setMenu({ x, y, items: playlistItems(p).filter((it) => !skip.includes(it.label)) })
   const playlistItems = (p: Playlist) => {
     const items: Menu['items'] = []
@@ -675,7 +706,7 @@ export default function App() {
         setToast(p.builtin ? `Copied to My Playlists as “${playlistName(id)}”` : `Duplicated as “${playlistName(id)}”`)
       },
     })
-    items.push({ label: 'Copy Share Link', action: () => copyShare(playlistSongs(p), p.name) })
+    items.push({ label: 'Copy Share Link', action: () => sharePlaylist(p) })
     if (!p.builtin)
       items.push({
         label: 'Delete Playlist',
@@ -790,7 +821,7 @@ export default function App() {
   const editSong: Song | undefined = route.song === 'new' ? { id: newId(), title: '', composer: '', style: 'Medium Swing', key: 'C', transpose: 0, music: '', groove: '', bpm: 0, repeats: 0 } : song
 
 
-  const showList = wide ? !libraryHidden : !route.song
+  const showList = wide ? !libraryHidden || !song : !song
   const showChart = !!song && (wide || !!route.song)
   const sidebarOpen = layout.sidebarDocked || overlay === 'sidebar'
   const playerOpen = layout.playerDocked || overlay === 'player'
@@ -966,7 +997,7 @@ export default function App() {
             Copy to My Playlists
           </button>
         )}
-        {plCount > 0 && <button className="btn pl-act" title="Copy a link to this playlist" onClick={() => copyShare(playlistSongs(currentList.pl!), currentList.pl!.name)}>
+        {plCount > 0 && <button className="btn pl-act" title="Copy a link to this playlist" onClick={() => sharePlaylist(currentList.pl!)}>
           <svg viewBox="0 0 24 24" aria-hidden>
             <path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
           </svg>
@@ -1182,6 +1213,8 @@ export default function App() {
       {editing && editSong ? (
         <div className="editor-overlay">
           <Editor
+            key={route.song}
+            dirtyRef={dirty}
             song={editSong}
             notation={prefs.notation}
             spelling={prefs.spelling}
@@ -1189,8 +1222,15 @@ export default function App() {
               if (history.state?.app && history.state?.edit) history.back()
               else go({ edit: false, song: route.song === 'new' ? null : route.song }, true)
             }}
-            onSave={(s) => {
-              saveSong(s)
+            onSave={async (s, original) => {
+              try {
+                await saveSong(s, original)
+              } catch {
+                setToast('Could not save. Check device storage and try again.')
+                return
+              }
+              if (parseHash().song !== route.song || !parseHash().edit) return
+              dirty.current = false
               if (route.song !== 'new' && history.state?.app && history.state?.edit) history.back()
               else go({ song: s.id, edit: false }, true)
               setToast('Saved')
@@ -1411,7 +1451,12 @@ export default function App() {
       {menu && (
         <ContextMenu menu={menu} onClose={() => setMenu(null)} />
       )}
-      {toast && (
+      {saveError ? (
+        <div className="toast" role="alert">
+          <span>Changes not saved. Check device storage.</span>
+          <button onClick={() => void flushPersist().catch(() => {})}>Retry</button>
+        </div>
+      ) : toast && (
         <div className="toast" role="status">
           <span>{toast.text}</span>
           {toast.undo && (
@@ -1597,7 +1642,7 @@ function SettingsDialog({ prefs, onClose, onToast, onInstall }: { prefs: AppPref
       <h4 className="set-title">Display</h4>
       <div className="set-group">
         <SetRow label="Instrument">
-          <select value={prefs.instrument} onChange={(e) => setPrefs((p) => ({ ...p, instrument: e.target.value as Instrument }))}>
+          <select value={prefs.instrument} onChange={({ target: { value } }) => setPrefs((p) => ({ ...p, instrument: value as Instrument }))}>
             {(Object.keys(TRANSPOSING) as Instrument[]).map((i) => (
               <option key={i} value={i}>
                 {TRANSPOSING[i].name} ({TRANSPOSING[i].examples})
@@ -1606,56 +1651,56 @@ function SettingsDialog({ prefs, onClose, onToast, onInstall }: { prefs: AppPref
           </select>
         </SetRow>
         <SetRow label="Appearance">
-          <select value={prefs.theme} onChange={(e) => setPrefs((p) => ({ ...p, theme: e.target.value as AppPrefs['theme'] }))}>
+          <select value={prefs.theme} onChange={({ target: { value } }) => setPrefs((p) => ({ ...p, theme: value as AppPrefs['theme'] }))}>
             <option value="dark">Dark</option>
             <option value="light">Light</option>
             <option value="auto">Match system</option>
           </select>
         </SetRow>
         <SetRow label="Chord symbols">
-          <select value={prefs.notation} onChange={(e) => setPrefs((p) => ({ ...p, notation: e.target.value as AppPrefs['notation'] }))}>
+          <select value={prefs.notation} onChange={({ target: { value } }) => setPrefs((p) => ({ ...p, notation: value as AppPrefs['notation'] }))}>
             <option value="symbols">Symbols (CΔ7, C−7)</option>
             <option value="text">Text (Cmaj7, Cm7)</option>
           </select>
         </SetRow>
         <SetRow label="Chord names">
-          <select value={prefs.chordNames} onChange={(e) => setPrefs((p) => ({ ...p, chordNames: e.target.value as AppPrefs['chordNames'] }))}>
+          <select value={prefs.chordNames} onChange={({ target: { value } }) => setPrefs((p) => ({ ...p, chordNames: value as AppPrefs['chordNames'] }))}>
             <option value="letters">Letters (D−7, G7)</option>
             <option value="numbers">Numbers (2−7, 57, 1Δ7)</option>
             <option value="roman">Roman numerals (ii−7, V7, IΔ7)</option>
           </select>
         </SetRow>
         <SetRow label="Note spelling">
-          <select value={prefs.spelling} onChange={(e) => setPrefs((p) => ({ ...p, spelling: e.target.value as AppPrefs['spelling'] }))}>
+          <select value={prefs.spelling} onChange={({ target: { value } }) => setPrefs((p) => ({ ...p, spelling: value as AppPrefs['spelling'] }))}>
             <option value="auto">Automatic</option>
             <option value="flats">Flats (♭)</option>
             <option value="sharps">Sharps (♯)</option>
           </select>
         </SetRow>
         <SetRow label="Chord diagrams">
-          <select value={prefs.diagrams} onChange={(e) => setPrefs((p) => ({ ...p, diagrams: e.target.value as AppPrefs['diagrams'] }))}>
+          <select value={prefs.diagrams} onChange={({ target: { value } }) => setPrefs((p) => ({ ...p, diagrams: value as AppPrefs['diagrams'] }))}>
             {DIAGRAM_MODES.map((mode) => <option key={mode} value={mode}>{DIAGRAM_LABELS[mode]}</option>)}
           </select>
         </SetRow>
         <SetRow label="Guitar and ukulele">
-          <select value={prefs.leftHanded ? 'left' : 'right'} onChange={(e) => setPrefs((p) => ({ ...p, leftHanded: e.target.value === 'left' }))}>
+          <select value={prefs.leftHanded ? 'left' : 'right'} onChange={({ target: { value } }) => setPrefs((p) => ({ ...p, leftHanded: value === 'left' }))}>
             <option value="right">Right-handed</option>
             <option value="left">Left-handed</option>
           </select>
         </SetRow>
         <SetRow label="Guitar voicings">
-          <select value={prefs.guitarVoicings} onChange={(e) => setPrefs((p) => ({ ...p, guitarVoicings: e.target.value as AppPrefs['guitarVoicings'] }))}>
+          <select value={prefs.guitarVoicings} onChange={({ target: { value } }) => setPrefs((p) => ({ ...p, guitarVoicings: value as AppPrefs['guitarVoicings'] }))}>
             <option value="jazz">Jazz</option>
             <option value="open">Open</option>
           </select>
         </SetRow>
         <label className="set-row check">
           <span>Memorize mode</span>
-          <input type="checkbox" checked={prefs.memorize} onChange={(e) => setPrefs((p) => ({ ...p, memorize: e.target.checked }))} />
+          <input type="checkbox" checked={prefs.memorize} onChange={({ target: { checked } }) => setPrefs((p) => ({ ...p, memorize: checked }))} />
         </label>
         <label className="set-row check">
           <span>Show alternate chords</span>
-          <input type="checkbox" checked={prefs.showAlt} onChange={(e) => setPrefs((p) => ({ ...p, showAlt: e.target.checked }))} />
+          <input type="checkbox" checked={prefs.showAlt} onChange={({ target: { checked } }) => setPrefs((p) => ({ ...p, showAlt: checked }))} />
         </label>
       </div>
       <AccountSettings onToast={onToast} />

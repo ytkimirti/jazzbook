@@ -367,7 +367,17 @@ export class SyncEngine {
     // items waiting for a playlist were the old data's: they never were on this device
     for (const k in sh.pend) delete sh.items[k]
     sh.pend = {}
-    for (const k in sh.items) if (sh.items[k][0] !== 0 && sh.items[k][1] > 0) sh.dirty[k] = 1
+    // A deletion from the previous data lifetime must never delete a recovered
+    // item when this device merges into the new one.
+    sh.dirty = {}
+    sh.seen = {}
+    for (const k in sh.items) {
+      if (!sh.items[k][0]) {
+        delete sh.items[k]
+        delete sh.raw[k]
+        delete sh.held[k]
+      } else if (sh.items[k][1] > 0) sh.dirty[k] = 1
+    }
   }
 
   async push() {

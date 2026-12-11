@@ -6,6 +6,7 @@ import type { TakeMeta } from './takes'
 export interface KV {
   get<T>(key: string): Promise<T | undefined>
   set(key: string, value: unknown): Promise<void>
+  patchMeta(key: string, patch: Partial<TakeMeta>): Promise<void>
   del(key: string): Promise<void>
   keys(): Promise<string[]>
   getMany<T>(keys: string[]): Promise<(T | undefined)[]>
@@ -77,13 +78,8 @@ export class TakeStore {
   }
 
   async update(id: string, patch: Partial<Pick<TakeMeta, 'offset' | 'balance' | 'mainLag'>>) {
-    const m = await this.kv.get<TakeMeta>(META + id)
-    if (!m) return
-    const next = { ...m, ...patch }
-    await this.kv.set(META + id, next)
-    if (this.cache) this.cache = this.cache.map((t) => (t.id === id ? next : t))
-    for (const l of this.listeners) l()
-    this.onLocalChange?.()
+    await this.kv.patchMeta(META + id, patch)
+    this.changed()
   }
 
   async file(id: string, which: 'main' | 'stems'): Promise<Blob | undefined> {
@@ -116,6 +112,9 @@ export function memoryKV(): KV {
     get: async <T,>(k: string) => m.get(k) as T | undefined,
     set: async (k, v) => {
       m.set(k, v)
+    },
+    patchMeta: async (k, patch) => {
+      if (m.has(k)) m.set(k, { ...m.get(k) as TakeMeta, ...patch })
     },
     del: async (k) => {
       m.delete(k)

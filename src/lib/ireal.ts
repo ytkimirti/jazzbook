@@ -150,18 +150,25 @@ export function parseLink(link: string): ParsedLink {
   const oldFormat = m[1].toLowerCase() === 'irealbook'
   const s = decodeLenient(m[2])
   if (s === null) throw new Error('Not an iReal link')
-  const parts = s.split('===')
-  let name = ''
-  // a playlist name has no "=": a last part with one is a song cut off part way
-  if (parts.length > 1 && !parts[parts.length - 1].includes('=')) name = parts.pop() || ''
-  // every song has 10 fields (6 in the old format): a last song with fewer was cut off
-  let truncated = false
-  if (parts[parts.length - 1].split('=').length < (oldFormat ? 6 : 10)) {
-    parts.pop()
-    truncated = true
+  // Three consecutive separators also occur inside a song (an empty composer
+  // and the reserved field). Consume all fields before looking for a boundary.
+  const record = oldFormat ? /(?:[^=]*=){5}[^=]*/y : /(?:[^=]*=){9}[^=]*/y
+  const songs: ParsedLink['songs'] = []
+  let start = 0
+  for (;;) {
+    record.lastIndex = start
+    const row = record.exec(s)
+    if (!row) {
+      const tail = s.slice(start)
+      if (!songs.length || tail.includes('=')) return { name: '', songs, truncated: true }
+      return { name: tail.replace(/%3D/g, '=').replace(/%25/g, '%'), songs }
+    }
+    const song = decodeSong(row[0], oldFormat)
+    if (song) songs.push(song)
+    if (record.lastIndex === s.length) return { name: '', songs }
+    if (!s.startsWith('===', record.lastIndex)) return { name: '', songs, truncated: true }
+    start = record.lastIndex + 3
   }
-  const songs = parts.map((x) => decodeSong(x, oldFormat)).filter((x): x is Omit<Song, 'id'> => !!x)
-  return truncated ? { name, songs, truncated } : { name, songs }
 }
 
 /** Each link that reads, with its songs and playlist name; broken links are skipped. */
@@ -206,6 +213,6 @@ export function encodeSong(s: Song): string {
 
 export function encodeLink(songs: Song[], name?: string): string {
   let body = songs.map(encodeSong).join('===')
-  if (name || songs.length > 1) body += '===' + (name || 'Playlist')
+  if (name || songs.length > 1) body += '===' + (name || 'Playlist').replace(/%/g, '%25').replace(/=/g, '%3D')
   return 'irealb://' + encodeURIComponent(body).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase())
 }

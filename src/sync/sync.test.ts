@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import type { Song } from '../lib/ireal'
 import { mergePrefs, type AppPrefs, type UserData } from '../state/store'
@@ -881,13 +881,10 @@ describe('8: bookkeeping is saved after the data it describes', () => {
   })
 
   test('flushPersist writes pending changes at once instead of after the delay', async () => {
-    const writes: string[] = []
-    mock.module('idb-keyval', () => ({
-      get: async () => undefined,
-      set: async (k: string) => void writes.push(k),
-      del: async () => {},
-    }))
+    const { indexedDB } = await import('fake-indexeddb')
+    const { get, set } = await import('idb-keyval')
     const g = globalThis as unknown as Record<string, unknown>
+    g.indexedDB = indexedDB
     g.window ??= globalThis
     const realFetch = globalThis.fetch
     globalThis.fetch = (async () => new Response(JSON.stringify({ songs: [], playlists: [] }))) as unknown as typeof fetch
@@ -895,11 +892,18 @@ describe('8: bookkeeping is saved after the data it describes', () => {
       const store = await import('../state/store')
       await store.init()
       store.setUser((u) => ({ ...u, favorites: { b1: 1 } }))
-      expect(writes).toEqual([])
+      expect(await get('user')).toBeUndefined()
       await store.flushPersist()
-      expect(writes).toEqual(['user', 'prefs'])
+      expect((await get('user')).favorites).toEqual({ b1: 1 })
+      // Another tab's intervening save must survive both the debounce and a new local edit.
+      await set('user', { ...emptyUser(), favorites: { b2: 2 } })
       await new Promise((r) => setTimeout(r, 350))
-      expect(writes).toEqual(['user', 'prefs']) // the delayed save was replaced, not repeated
+      expect((await get('user')).favorites).toEqual({ b2: 2 })
+      const ids = store.importSongs([song('s', 'Solo')], 'Set')
+      await store.flushPersist()
+      expect(ids).toHaveLength(1)
+      expect(store.getState().user.playlists[0].songs).toEqual(ids)
+      expect((await get('user')).favorites).toEqual({ b2: 2 })
     } finally {
       globalThis.fetch = realFetch
     }
@@ -1228,6 +1232,22 @@ describe('R2: synced data deleted and uploaded again elsewhere', () => {
     expect(Object.keys(b.user.favorites)).toHaveLength(bRev + 6)
     await c.sync()
     sameData(b, c)
+  })
+
+  test('a reset drops old deletions before merging recovered songs', async () => {
+    const { world, server } = setup()
+    const saved = { ...emptyUser(), songs: { u1: song('u1', 'Recovered') }, edited: { u1: 100 } }
+    const a = await signedIn(world, server, 'A', saved)
+    await a.sync()
+    a.edit((u) => ({ ...u, songs: {} }))
+    await a.sync()
+    await server.call('A', 'DELETE', '/api/sync')
+    const b = await signedIn(world, server, 'A', saved)
+    await b.sync()
+    await expect(a.sync()).rejects.toBeInstanceOf(SyncReset)
+    a.engine.restart()
+    await a.sync()
+    expect(server.data('A')['s:u1']).toEqual(saved.songs.u1)
   })
 
   test('a push after the data was deleted (between pull and push) writes nothing and pauses', async () => {
@@ -1813,6 +1833,15 @@ describe('backup', () => {
     expect(Object.keys(b.user.songs)).toEqual(['u1'])
     expect(b.user.favorites).toEqual({ b: 2 })
     expect(b.user.playlists).toEqual([])
+  })
+
+  test('local backups keep oversized songs and fill omitted metadata', () => {
+    const long = { ...song('u1', 'x'.repeat(501)), music: 'C'.repeat(60001), style: 'x'.repeat(201) }
+    const file = makeBackup({ ...emptyUser(), songs: { u1: long, u2: { ...song('u2', 'Old'), composer: undefined } } }, PREFS)
+    const b = parseBackup(file)
+    expect(b.user.songs.u1).toEqual(long)
+    expect(b.user.songs.u2.composer).toBe('')
+    expect(mergeBackup(b.user, { ...b.user, trash: { u1: 1 } }).trash).toEqual({})
   })
 
   test('merge keeps both sides; replace takes the file', () => {

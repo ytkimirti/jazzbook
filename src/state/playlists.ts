@@ -1,5 +1,5 @@
 // Pure playlist operations on the saved user data. The store wraps each one in setUser.
-import { LIMITS } from '../sync/schema'
+import { clampName, LIMITS } from '../sync/schema'
 import type { Playlist, UserData } from './store'
 
 type Fn = (p: Playlist) => Playlist
@@ -16,12 +16,12 @@ export const NAME_MAX = LIMITS.nameChars
  * (the user's and the built-in ones) already has it, ignoring case
  */
 export function uniqueName(name: string, playlists: Playlist[]): string {
-  const base = name.trim().slice(0, NAME_MAX).trim() || 'Untitled Playlist'
+  const base = clampName(name.trim()).trim() || 'Untitled Playlist'
   const taken = new Set(playlists.map((p) => p.name.toLowerCase()))
   if (!taken.has(base.toLowerCase())) return base
   for (let n = 2; ; n++) {
     const suffix = ` ${n}`
-    const next = base.slice(0, NAME_MAX - suffix.length).trimEnd() + suffix
+    const next = clampName(base, NAME_MAX - suffix.length).trimEnd() + suffix
     if (!taken.has(next.toLowerCase())) return next
   }
 }

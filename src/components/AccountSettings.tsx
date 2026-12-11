@@ -1,7 +1,7 @@
 // Settings sections: optional account (sign in to sync) and backup/restore file.
 import { useEffect, useRef, useState } from 'react'
 import { saveFile, sharesFiles } from '../lib/saveFile'
-import { getState, mergePrefs, setPrefs, setUser, useStore } from '../state/store'
+import { flushPersist, getState, mergePrefs, setPrefs, setUser, useStore } from '../state/store'
 import { confirmSwitch, deleteAccount, deleteSyncedData, openProfile, requestPersistentStorage, signIn, signOut, syncNow, uploadAgain, useAccount, type Account as AccountState } from '../sync/account'
 import type { Backup } from '../sync/backup'
 import { dataSummary } from '../sync/session'
@@ -310,6 +310,11 @@ function BackupSection({ onToast }: { onToast: (s: string) => void }) {
     const b = picked!.b
     setUser((u) => (mode === 'merge' ? mergeBackup(u, b.user) : replaceWithBackup(u, b.user)))
     if (mode === 'replace') setPrefs((p) => mergePrefs(restorePrefs(p, b.prefs)))
+    try {
+      await flushPersist()
+    } catch {
+      return // the app shows the storage error and offers a retry
+    }
     requestPersistentStorage()
     setPicked(null)
     onToast(mode === 'merge' ? 'Backup merged in' : 'Backup restored')

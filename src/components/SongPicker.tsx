@@ -96,7 +96,7 @@ export function SongPicker({ playlist, songs, favorites, viewed, onClose }: Prop
       const d = Math.max(1, Math.floor(height / ROW) - 1) * (e.key === 'PageDown' ? 1 : -1)
       setArrowPicked(true)
       setActive((a) => Math.max(0, Math.min(results.length - 1, a + d)))
-    } else if (e.key === 'Enter') {
+    } else if (e.key === 'Enter' && e.target === input.current) {
       e.preventDefault()
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey) return onClose()
       if (enterAction(touch, arrowPicked) === 'hide-keyboard') {

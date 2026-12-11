@@ -8,7 +8,8 @@ import { ChartView } from './ChartView'
 
 interface Props {
   song: Song
-  onSave: (s: Song) => void
+  onSave: (s: Song, original: Song) => Promise<void>
+  dirtyRef: { current: boolean }
   onCancel: () => void
   notation: 'symbols' | 'text'
   spelling: Spelling
@@ -43,7 +44,10 @@ const MARKS: [string, string, string?][] = [
   ['⏎', 'new line'],
 ]
 
-export function Editor({ song, onSave, onCancel, notation, spelling }: Props) {
+export function Editor({ song: latest, dirtyRef, onSave, onCancel, notation, spelling }: Props) {
+  // Keep the draft relative to the version the user opened, across tab and sync updates.
+  const [song] = useState(latest)
+  const [saving, setSaving] = useState(false)
   const [meta, setMeta] = useState({ title: song.title, composer: song.composer, style: song.style, key: song.key, groove: song.groove, bpm: song.bpm, repeats: song.repeats })
   const initialText = useMemo(() => (song.music ? musicToText(song.music) : '[A] 4/4 Cmaj7 | Am7 | Dm7 | G7 |\n'), [song.music])
   const [text, setText] = useState(initialText)
@@ -52,6 +56,17 @@ export function Editor({ song, onSave, onCancel, notation, spelling }: Props) {
   const { cells, errors } = useMemo(() => textToCells(text), [text])
   const preview = useMemo<Song>(() => ({ ...song, ...meta, music: serializeMusic(cells) }), [song, meta, cells])
   const dirty = text !== initialText || JSON.stringify(meta) !== JSON.stringify({ title: song.title, composer: song.composer, style: song.style, key: song.key, groove: song.groove, bpm: song.bpm, repeats: song.repeats })
+
+  useEffect(() => {
+    dirtyRef.current = dirty
+    if (!dirty) return
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault()
+    window.addEventListener('beforeunload', warn)
+    return () => {
+      dirtyRef.current = false
+      window.removeEventListener('beforeunload', warn)
+    }
+  }, [dirty, dirtyRef])
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -64,9 +79,16 @@ export function Editor({ song, onSave, onCancel, notation, spelling }: Props) {
     return () => window.removeEventListener('keydown', h)
   })
 
-  const save = () => {
+  const invalidTempo = !!meta.bpm && (!Number.isInteger(meta.bpm) || meta.bpm < 20 || meta.bpm > 400)
+  const save = async () => {
+    if (saving || invalidTempo || errors.length) return
     const music = text === initialText && song.music ? song.music : preview.music
-    onSave({ ...song, ...meta, title: meta.title.trim() || 'Untitled', music })
+    const next = { ...song, ...meta, title: meta.title.trim() || 'Untitled', music }
+    const conflict = (Object.keys(next) as (keyof Song)[]).some((k) =>
+      next[k] !== song[k] && latest[k] !== song[k] && latest[k] !== next[k])
+    if (conflict && !confirm('This chart changed elsewhere. Overwrite the conflicting edits?')) return
+    setSaving(true)
+    try { await onSave(next, song) } finally { setSaving(false) }
   }
 
   const insert = (s: string, chord = false) => {
@@ -92,11 +114,15 @@ export function Editor({ song, onSave, onCancel, notation, spelling }: Props) {
   return (
     <div className="editor">
       <div className="editor-bar">
-        <button className="btn" onClick={() => (!dirty || confirm('Discard your changes?')) && onCancel()}>
+        <button className="btn" disabled={saving} onClick={() => {
+          if (dirty && !confirm('Discard your changes?')) return
+          dirtyRef.current = false
+          onCancel()
+        }}>
           Cancel
         </button>
         <div className="editor-title">{song.music ? 'Edit Chart' : 'New Chart'}</div>
-        <button className="btn primary" onClick={save} disabled={!dirty && !!song.music}>
+        <button className="btn primary" onClick={save} disabled={saving || invalidTempo || !!errors.length || (!dirty && !!song.music)}>
           Save
         </button>
       </div>
@@ -143,7 +169,7 @@ export function Editor({ song, onSave, onCancel, notation, spelling }: Props) {
             </label>
             <label>
               Tempo
-              <input type="number" value={meta.bpm || ''} placeholder="auto" onChange={(e) => setMeta({ ...meta, bpm: Number(e.target.value) || 0 })} />
+              <input type="number" min={20} max={400} value={meta.bpm || ''} placeholder="auto" onChange={(e) => setMeta({ ...meta, bpm: Number(e.target.value) || 0 })} />
             </label>
           </div>
           <div className="keypad">
@@ -186,6 +212,7 @@ export function Editor({ song, onSave, onCancel, notation, spelling }: Props) {
             autoComplete="off"
             placeholder="[A] Cmaj7 | Am7 | Dm7 | G7 |"
           />
+          {invalidTempo && <div className="editor-errors">Enter a whole tempo from 20 to 400 or leave it blank.</div>}
           {errors.length > 0 && <div className="editor-errors">Not understood: {errors.slice(0, 8).join(', ')}</div>}
           <details className="help">
             <summary>How to write a chart</summary>
@@ -203,7 +230,7 @@ export function Editor({ song, onSave, onCancel, notation, spelling }: Props) {
                 Sections <code>[A]</code> <code>[Intro]</code>, repeats <code>{'{'} … {'}'}</code>, endings <code>1.</code> <code>2.</code>, repeat bar <code>%</code>, two-bar repeat <code>%% | . |</code>, final bar <code>|]</code>, double bar <code>||</code>.
               </li>
               <li>
-                Time <code>3/4</code>, coda <code>Q</code>, segno <code>S</code>, fermata <code>f</code>, text <code>"D.C. al Coda"</code>, repeat count <code>3x</code>, no chord <code>N.C.</code>, a blank line adds space.
+                Time <code>3/4</code>, coda <code>Q</code>, segno <code>S</code>, fermata <code>fermata</code>, text <code>"D.C. al Coda"</code>, repeat count <code>3x</code>, no chord <code>N.C.</code>, a blank line adds space.
               </li>
             </ul>
           </details>

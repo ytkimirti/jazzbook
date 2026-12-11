@@ -44,9 +44,9 @@ export const LIMITS = {
 }
 
 /** A playlist name the server accepts: cut to LIMITS.nameChars (never in the middle of a character). */
-export function clampName(name: string): string {
-  if (typeof name !== 'string' || name.length <= LIMITS.nameChars) return name
-  const s = name.slice(0, LIMITS.nameChars)
+export function clampName(name: string, limit = LIMITS.nameChars): string {
+  if (typeof name !== 'string' || name.length <= limit) return name
+  const s = name.slice(0, limit)
   return /[\uD800-\uDBFF]$/.test(s) ? s.slice(0, -1) : s
 }
 
@@ -104,16 +104,16 @@ export function isValidValue(k: string, v: unknown): boolean {
   return false
 }
 
-export function isSong(v: unknown): v is { id: string } & Record<string, unknown> {
+export function isSong(v: unknown, local = false): v is { id: string } & Record<string, unknown> {
   return (
     isObj(v) &&
     isStr(v.id, 64) &&
-    isStr(v.title, 500) &&
-    isStr(v.composer ?? '', 500) &&
-    isStr(v.style ?? '', 200) &&
-    isStr(v.key ?? '', 20) &&
-    isStr(v.music, 60_000) &&
-    (v.groove === undefined || isStr(v.groove, 200)) &&
+    isStr(v.title, local ? Infinity : 500) &&
+    isStr(v.composer ?? '', local ? Infinity : 500) &&
+    isStr(v.style ?? '', local ? Infinity : 200) &&
+    isStr(v.key ?? '', local ? Infinity : 20) &&
+    isStr(v.music, local ? Infinity : 60_000) &&
+    (v.groove === undefined || isStr(v.groove, local ? Infinity : 200)) &&
     (v.bpm === undefined || isNum(v.bpm)) &&
     (v.repeats === undefined || isNum(v.repeats)) &&
     (v.transpose === undefined || isNum(v.transpose))

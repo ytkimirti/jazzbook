@@ -1199,8 +1199,8 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number): {
           if (slow) {
             D(b, 'brush', 0.6)
             if (b % 2 === 1) D(b, 'brushTap', 0.4)
-          } else D(b, 'hat', b % 2 === 1 ? 0.62 : 0.48)
-          if (b % 2 === 1) D(s8(b), slow ? 'brushTap' : 'hat', slow ? 0.22 : 0.32)
+          } else D(b, 'hat', b % 2 === 1 ? 0.92 : 0.78) // the hat's kit level is set for pop eighths: these sit about 3 dB under the solos' ride
+          if (b % 2 === 1) D(s8(b), slow ? 'brushTap' : 'hat', slow ? 0.22 : 0.55)
           D(b, 'kick', 0.08)
         }
         // a soft cross-stick on 4 now and then

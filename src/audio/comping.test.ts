@@ -323,11 +323,55 @@ describe('swing piano phrases', () => {
     }
   })
 
-  test('a change in piano density leaves the rhythm section alone', () => {
-    const backing = (comping: 'normal' | 'sparse' | 'busy') =>
-      buildPerformance(song, { ...settings, comping }).events.filter(e => e.kind === 'drum' || e.track === 'bass')
-    expect(backing('normal')).toEqual(backing('sparse'))
-    expect(backing('normal')).toEqual(backing('busy'))
+  for (const [style, title, tempo] of [
+    ['Jazz-Medium Swing', 'Autumn Leaves', 120],
+    ['Jazz-Medium Up Swing', 'There Will Never Be Another You', 175],
+    ['Jazz-Up Tempo Swing', 'Cherokee', 250],
+    ['Jazz-Slow Swing', 'Body And Soul', 82],
+    ['Jazz-Swing Two/Four', 'All Of Me', 120],
+    ['Jazz-Ballad Swing', 'Misty', 65],
+    ['Jazz-Waltz', 'Someday My Prince Will Come', 150],
+    ['Latin-Brazil: Bossa Electric', 'Blue Bossa', 130],
+  ] as const) {
+    test(`${style} responds to comping density without moving bass or drums`, () => {
+      const tune = songs.find(s => s.title === title)!
+      const parts = (['sparse', 'normal', 'busy'] as const).map(comping => {
+        const { events } = buildPerformance(tune, { ...settings, style, tempo, comping })
+        const keys = events.filter(e => e.kind === 'note' && e.track === 'chords')
+        const hits = keys.filter((e, i) => !i || e.time - keys[i - 1].time > .05)
+        const backing = events.filter(e => e.kind === 'drum' || e.track === 'bass')
+        return { hits, backing }
+      })
+      const [sparse, normal, busy] = parts
+      expect(sparse.backing, style).toEqual(normal.backing)
+      expect(busy.backing, style).toEqual(normal.backing)
+      expect(sparse.hits.length, style).toBeLessThan(normal.hits.length)
+      expect(normal.hits.length, style).toBeLessThan(busy.hits.length)
+      for (const h of normal.hits) {
+        if (h.kind !== 'note') continue
+        if (style === 'Jazz-Up Tempo Swing') expect(h.dur).toBeGreaterThan(.14)
+        if (style === 'Latin-Brazil: Bossa Electric') {
+          expect(h.inst).toBe('epiano')
+          // Straight eighths, including when a chord arrives early.
+          const eighth = (h.time - .05) * tempo / 30
+          expect(Math.abs(eighth - Math.round(eighth))).toBeLessThan(.2)
+        }
+      }
+    })
+  }
+
+  test('a waltz can answer a two-beat chord without losing the change on three', () => {
+    const tune = songs.find(s => s.title === '502 Blues')!
+    const counts = (['sparse', 'normal', 'busy'] as const).map(comping => {
+      const { events } = buildPerformance(tune, { ...settings, style: 'Jazz-Waltz', tempo: 150, loop: [11, 11], comping })
+      const keys = events.filter(e => e.kind === 'note' && e.track === 'chords')
+      const beats = keys.filter((e, i) => !i || e.time - keys[i - 1].time > .05).map(e => Math.round((e.time - .05) * 2.5) % 3)
+      return [0, 1, 2].map(beat => beats.filter(b => b === beat).length)
+    })
+    for (const [first, , third] of counts) expect(third).toEqual(first)
+    expect(counts[0][1]).toBe(0)
+    expect(counts[1][1]).toBeGreaterThan(0)
+    expect(counts[2][1]).toBeGreaterThan(counts[1][1])
   })
 
   test('density still changes the rhythm when every bar has two chords', () => {

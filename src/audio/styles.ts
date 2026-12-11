@@ -1311,15 +1311,13 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number, ph
       if (style.family === 'twofeel' || inTwo) walkingBass(m, notes, 2, tempo, true)
       else if (style.family === 'balladSwing') walkingBass(m, notes, B >= 4 && m.barInPhrase % 8 >= 6 ? 1 : 2, tempo, tempo >= 100)
       else walkingBass(m, notes, 1, tempo, true)
-      // comping (a ballad played at swing tempo >= 100 bpm comps with swing figures but holds its chords; slow ballads use ballad corpus figures when available)
-      if (style.family === 'balladSwing' && tempo < 100) {
+      if (phrasePiano && !m.long) piano = m
+      else if (style.family === 'balladSwing' && tempo < 100) {
         if (RHYTHM_TUNING.corpus && BANK_BALLAD.figs.length) swingComp(m, notes, tempo, 'ballad')
         else {
           const ch = changes(m)
           comp(m, notes, ch.length > 1 ? ch.map((b) => [b, 1.8] as [number, number]) : [[0, B - 0.1, 0.5], [s8(2), 1.2, 0.35]])
         }
-      } else if (phrasePiano && !m.long && B === 4 && style.family !== 'balladSwing') {
-        piano = m
       } else swingComp(m, notes, tempo, 'swing', style.family === 'balladSwing')
       // drums (restrained jazz trio pocket matched to real play-along recordings)
       if (brushes) {
@@ -1384,7 +1382,8 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number, ph
     case 'waltz': {
       // jazz waltz: bass on 1 (and sometimes 3), real 3/4 comping figures from jazz waltz recordings
       if (B >= 3) walkingBass(m, notes, m.barInPhrase % 4 === 3 || rand() < 0.3 ? 1 : 2, tempo)
-      if (RHYTHM_TUNING.corpus && BANK_WALTZ.figs.length) swingComp(m, notes, tempo, 'waltz')
+      if (phrasePiano && !m.long) piano = m
+      else if (RHYTHM_TUNING.corpus && BANK_WALTZ.figs.length) swingComp(m, notes, tempo, 'waltz')
       else comp(m, notes, pick([[[1, 0.6], [2, 0.6]], [[s8(1), 0.5]], [[0, 1.5], [2, 0.5]], [[1, 0.5], [s8(2), 0.4]]]))
       for (let b = 0; b < B; b++) D(b, 'ride', b === 0 ? 0.68 : 0.50)
       D(s8(1), 'ride', 0.35)
@@ -1441,7 +1440,8 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number, ph
       if (m.nylon) {
         const lift = m.role === 'solo' && m.barInPhrase % 4 >= 2
         groove([[0, 1.18, .52, lift ? .5 : 1], [1.5, .76, .46, lift ? 2 : 2.5], [3, .81, .5, null]], [.5, .38, .36, 3.5])
-      } else if (RHYTHM_TUNING.corpus && BANK_BOSSA.figs.length) swingComp(m, notes, tempo, 'bossa')
+      } else if (phrasePiano && !m.long) piano = m
+      else if (RHYTHM_TUNING.corpus && BANK_BOSSA.figs.length) swingComp(m, notes, tempo, 'bossa')
       else comp(m, notes, odd ? [[1, 0.45], [2.5, 0.9]] : [[0, 0.9], [1.5, 0.45], [3, 0.45]], 'chords')
       for (let k = 0; k < B * 2; k++) D(k / 2, 'shaker', k % 2 ? 0.28 : 0.48)
       for (const t of odd ? [1, 2.5] : [0, 1.5, 3]) D(t, 'rim', 0.52)

@@ -279,10 +279,13 @@ export function buildPerformance(song: Song, s: PlaySettings, startAt = 0, first
   }
   // Keep the pianist's choices independent of drum fills and walking lines.
   let pianoSeed = (song.title.length * 7919 + 13 + firstPass * 7907) % 2147483646 + 1
-  const playPhrase = swingPianist(() => (pianoSeed = pianoSeed * 48271 % 2147483647) / 2147483647)
+  const playPhrase = swingPianist(style, () => (pianoSeed = pianoSeed * 48271 % 2147483647) / 2147483647)
   // Use one pianist throughout a tune. In mixed meter the existing player
   // carries its pickups and held notes across the meter changes.
-  const phrasePiano = (inst('chords') || style.chords) === 'piano' && measures.every(m => m.beats === 4 && m.time === '44')
+  const keys = inst('chords') || style.chords
+  const waltz = style.family === 'waltz'
+  const phrasePiano = (keys === 'piano' || (style.family === 'bossa' && keys === 'epiano'))
+    && measures.every(m => waltz ? m.beats === 3 && m.time === '34' : m.beats === 4 && m.time === '44')
   const phrase: MeasureInput[] = []
   let lastPiano: number[] | undefined
   let phraseStart = 0, phraseTempo = 0

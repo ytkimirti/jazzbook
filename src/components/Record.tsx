@@ -9,6 +9,7 @@ import { downloadBlob, saveFile } from '../lib/saveFile'
 import { canRecord, recorder } from '../record/recorder'
 import { deletedSongTakes, formatBytes, formatDuration, keyLabel, MAX_OFFSET_MS, MIN_OFFSET_MS, storageWarning, takeDate, takeFileName, type TakeMeta } from '../record/takes'
 import { songById, useStore } from '../state/store'
+import { composing, useDialogFocus } from './keyboard'
 import './record.css'
 
 // ---- small shared UI state (which panel is open), outside React so every button sees it ----
@@ -265,7 +266,7 @@ function useEscape(onClose: () => void) {
   ref.current = onClose
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('.cl-modalBackdrop')) ref.current()
+      if (e.key === 'Escape' && !composing(e) && !e.defaultPrevented && !document.querySelector('.cl-modalBackdrop')) ref.current()
     }
     window.addEventListener('keydown', h)
     return () => window.removeEventListener('keydown', h)
@@ -274,10 +275,11 @@ function useEscape(onClose: () => void) {
 
 function SetupSheet({ onClose, start }: { onClose: () => void; start: (video: boolean) => void }) {
   const u = useUi()
+  const dialog = useDialogFocus()
   useEscape(onClose)
   return (
     <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet rec-setup" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Record yourself">
+      <div className="sheet rec-setup" onClick={(e) => e.stopPropagation()} ref={dialog} role="dialog" aria-modal="true" aria-label="Record yourself">
         <div className="sheet-head">
           <h3>Record Yourself</h3>
           <button className="sheet-done" onClick={onClose}>
@@ -335,6 +337,7 @@ async function exportFile(t: TakeMeta): Promise<File> {
 function TakesPanel({ songId, title, onClose }: { songId: string; title: string; onClose: () => void }) {
   const { list, orphans, total } = useTakes(songId)
   const pb = usePlayback()
+  const dialog = useDialogFocus()
   useEscape(onClose)
   const [selected, setSelected] = useState<string | null>(null)
   const [quota, setQuota] = useState<number | undefined>()
@@ -499,7 +502,7 @@ function TakesPanel({ songId, title, onClose }: { songId: string; title: string;
 
   return (
     <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet rec-panel" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Takes">
+      <div className="sheet rec-panel" onClick={(e) => e.stopPropagation()} ref={dialog} role="dialog" aria-modal="true" aria-label="Takes">
         <div className="sheet-head">
           <h3>
             Takes <span className="muted rec-title">{title}</span>

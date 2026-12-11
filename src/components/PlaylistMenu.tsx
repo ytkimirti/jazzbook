@@ -1,5 +1,6 @@
 // Popover listing the user's playlists with checkmarks, for one song or a selection.
 import { useEffect, useState } from 'react'
+import { useMenuKeys } from './keyboard'
 import { useOnScreen } from './layout'
 import { createPlaylist, playlistName, restorePlaylistSongs, togglePlaylistSongs, type Playlist } from '../state/store'
 
@@ -22,17 +23,7 @@ export function PlaylistMenu({ songIds, playlists, x, y, onClose, onToast }: Pro
   const [name, setName] = useState('')
   const [ref, pos] = useOnScreen<HTMLDivElement>(x, y, [naming, playlists.length])
 
-  useEffect(() => {
-    ref.current?.querySelector<HTMLElement>('button, input')?.focus()
-    const h = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation()
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', h, true)
-    return () => window.removeEventListener('keydown', h, true)
-  }, [onClose])
+  useMenuKeys(ref, onClose)
 
   // nothing to add (the songs went out of view): close rather than act on an empty set
   const empty = !songIds.length

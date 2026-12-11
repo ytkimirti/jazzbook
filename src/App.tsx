@@ -1,7 +1,8 @@
 import { flushSync } from 'react-dom'
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { Fragment, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { barPosition, DEFAULT_SETTINGS, formOrder, player, type PlaySettings } from './audio/engine'
-import { resolveStyle } from './audio/engine'
+import { composing, moveIndex, searchNavigation, useDialogFocus, useMenuKeys } from './components/keyboard'
+import { effectiveTempo, resolveStyle } from './audio/engine'
 import { AccountSettings } from './components/AccountSettings'
 import { ChartView } from './components/ChartView'
 import { ChordDiagram } from './components/ChordDiagram'
@@ -145,7 +146,7 @@ export default function App() {
   const queryRef = useRef(query)
   queryRef.current = query
   const [menu, setMenu] = useState<Menu | null>(null)
-  const [dialog, setDialog] = useState<null | 'import' | 'settings' | 'share' | 'about' | 'print'>(null)
+  const [dialog, setDialog] = useState<null | 'keys' | 'import' | 'settings' | 'share' | 'about' | 'print'>(null)
   // signed in on a device holding another account's data: nothing syncs until the user decides, in Settings
   const switching = !!useAccount().switching
   useEffect(() => {
@@ -161,6 +162,8 @@ export default function App() {
   useEffect(() => {
     if (dialog && dialog !== 'about') closeOverlay()
   }, [dialog, closeOverlay])
+  const sidebarDialog = useDialogFocus<HTMLElement>('.nav-item.on', overlay === 'sidebar')
+  const playerDialog = useDialogFocus<HTMLElement>('.sheet-done', overlay === 'player')
   // the record setup replaces the player sheet instead of stacking on top of it
   const recordSetup = useRecordSetupOpen()
   useEffect(() => {
@@ -181,6 +184,7 @@ export default function App() {
   const diagramBtn = useRef<HTMLButtonElement>(null)
   // songs picked with Cmd/Ctrl/Shift click, and where a Shift range starts
   const [multi, setMulti] = useState<Set<string>>(() => new Set())
+  const [cursor, setCursor] = useState<string | null>(null)
   const [anchor, setAnchor] = useState<string | null>(null)
   const [dropOn, setDropOn] = useState<string | null>(null)
   const song = useSong(route.song)
@@ -326,6 +330,7 @@ export default function App() {
   useEffect(() => {
     setMulti(new Set())
     setAnchor(null)
+    setCursor(null)
   }, [route.list])
   // and holds only songs on screen: a search (or a removal) that hides picked songs drops them,
   // so the bar, the menu, drag and Backspace never act on songs you can't see
@@ -402,10 +407,10 @@ export default function App() {
 
   // first visit on a phone or tablet: show how to add Jazzbook to the Home Screen,
   // after any import toast, and only once nothing else (a dialog, the editor) is open
-  const busy = !!dialog || !!menu || !!diagramMenu || route.edit || installOpen
+  const busy = !!dialog || !!menu || !!diagramMenu || !!plMenu || !!picker || !!overlay || recordSetup || route.edit || installOpen
   useEffect(() => {
     if (!ready || busy || !shouldAutoShow()) return
-    const t = setTimeout(() => shouldAutoShow() && setInstallOpen(true), 3000)
+    const t = setTimeout(() => !modalOpen() && shouldAutoShow() && setInstallOpen(true), 3000)
     return () => clearTimeout(t)
   }, [ready, busy])
 
@@ -423,70 +428,6 @@ export default function App() {
     },
     [userPl, setToast],
   )
-
-  // keyboard shortcuts
-  useEffect(() => {
-    const h = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement
-      // nothing acts behind the editor, a dialog or sheet (settings, import, song picker, takes,
-      // record setup, install card, sign-in) or the add-to-playlist popover: they handle their own keys
-      if (route.edit || dialog || picker || plMenu || installOpen || modalOpen()) return
-      // Esc closes a menu, then a pane opened over the others (from its search field too), then a selection
-      if (e.key === 'Escape') {
-        if (menu) setMenu(null)
-        else if (overlay) closeOverlay()
-        else if (multi.size && t.tagName !== 'INPUT') setMulti(new Set())
-        return
-      }
-      // an open context menu only takes Esc (or a click)
-      if (menu) return
-      if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT') return
-      // a playlist's "How this list was made" keeps its keys while focused (Space opens it, arrows
-      // scroll its text); a mouse click doesn't focus it, so the shortcuts keep working after one
-      if (t.closest('.pl-about')) return
-      if (e.key === ' ') {
-        // space on a hidden chord reveals it; everywhere else it plays or stops
-        if (t.closest('.chord-peek')) return
-        e.preventDefault()
-        if (ps.playing) stop()
-        else play()
-      } else if (e.altKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-        // Alt+arrows move the open song inside a playlist of your own
-        const i = visibleList.findIndex((s) => s.id === route.song)
-        const n = visibleList[i + (e.key === 'ArrowDown' ? 1 : -1)]
-        if (!userPl || query || i < 0 || !n) return
-        e.preventDefault()
-        movePlaylistSong(userPl.id, route.song!, n.id)
-      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-        const i = visibleList.findIndex((s) => s.id === route.song)
-        const d = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1
-        const n = visibleList[Math.max(0, Math.min(visibleList.length - 1, i + d))]
-        if (n) {
-          e.preventDefault()
-          go({ song: n.id }, true)
-        }
-      } else if (e.key === '/' || ((e.metaKey || e.ctrlKey) && e.key === 'f')) {
-        e.preventDefault()
-        const input = [...document.querySelectorAll<HTMLInputElement>('.search input')].find((x) => x.offsetParent)
-        if (input) input.focus()
-        else {
-          setLibraryHidden(false)
-          if (!wide && route.song) go({ song: null })
-          requestAnimationFrame(() => [...document.querySelectorAll<HTMLInputElement>('.search input')].find((x) => x.offsetParent)?.focus())
-        }
-      } else if ((e.key === 'Backspace' || e.key === 'Delete') && userPl && !e.altKey) {
-        // remove the picked songs on screen (or the open one) from your playlist
-        const ids = multi.size ? multiIds : route.song && visibleList.some((s) => s.id === route.song) ? [route.song] : []
-        if (!ids.length) return
-        e.preventDefault()
-        removeSongs(ids)
-      } else if (e.metaKey || e.ctrlKey || e.altKey) return
-      else if (e.key === '+' || e.key === '=') changeSettings({ transpose: ((settings.transpose + 7) % 12) - 6 }, true)
-      else if (e.key === '-') changeSettings({ transpose: ((settings.transpose + 17) % 12) - 6 }, true)
-    }
-    window.addEventListener('keydown', h)
-    return () => window.removeEventListener('keydown', h)
-  }, [ps.playing, play, stop, visibleList, route, go, wide, changeSettings, settings.transpose, picker, plMenu, dialog, installOpen, menu, overlay, closeOverlay, multi, multiIds, userPl, query, removeSongs])
 
   const measures = useMemo(() => (song ? buildMeasures(parseMusic(song.music)) : []), [song])
   const order = useMemo(() => formOrder(measures, settings.repeats), [measures, settings.repeats])
@@ -726,6 +667,7 @@ export default function App() {
     return items
   }
   const pickSong = (id: string, mods: SelectMods) => {
+    setCursor(id)
     if (mods.toggle || mods.range) {
       const next = new Set(multi.size ? multi : route.song && visibleList.some((s) => s.id === route.song) ? [route.song] : [])
       if (mods.range) {
@@ -745,6 +687,208 @@ export default function App() {
     setAnchor(id)
     go({ song: id, edit: false }, wide)
   }
+  const showList = wide ? !libraryHidden || !song : !song
+  // Narrow screens keep the chart closed until Enter. A Shift selection also has
+  // a moving end independent of the chart, so reversing direction shrinks it.
+  const activeId = multiIds.length
+    ? cursor && multiIds.includes(cursor) ? cursor : multiIds[0]
+    : !wide && !song ? cursor : route.song
+  const index = visibleList.findIndex((s) => s.id === activeId)
+  const active = visibleList[index]
+  const focusList = () => document.getElementById('song-results')?.focus({ preventScroll: true })
+  const returning = useRef(false)
+  const backToList = () => {
+    returning.current = true
+    setCursor(route.song)
+    if (history.state?.app) history.back()
+    else go({ song: null }, true)
+  }
+  useEffect(() => {
+    if (!returning.current) return
+    returning.current = false
+    if (!song) focusList()
+  }, [route])
+  const focusSearch = () => {
+    if (userPl && !userPl.songs.length && !query) {
+      closeOverlay()
+      setPicker(userPl.id)
+      return
+    }
+    flushSync(() => {
+      closeOverlay()
+      setLibraryHidden(false)
+      if (!wide && song) {
+        setCursor(song.id)
+        go({ song: null })
+      }
+    })
+    const input = document.querySelector<HTMLInputElement>('.search input')
+    input?.focus()
+    input?.select()
+  }
+  const searchProps = {
+    value: query,
+    onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+      setQuery(e.target.value)
+      setCursor(null)
+      setAnchor(null)
+    },
+    onFocus: () => setLibraryHidden(false),
+    'aria-label': 'Search songs',
+    'aria-keyshortcuts': '/ Control+f Meta+f Control+k Meta+k',
+    'aria-controls': showList ? 'song-results' : undefined,
+    'aria-activedescendant': showList && active ? `song-${active.id}` : undefined,
+  }
+
+  const onShortcut = useEffectEvent((e: KeyboardEvent) => {
+    if (e.defaultPrevented || composing(e) || route.edit || dialog || picker || plMenu || installOpen || menu || modalOpen()) return
+    const t = e.target
+    if (!(t instanceof HTMLElement)) return
+    const search = t.matches('.search input')
+    const list = t.matches('.list-body')
+    const command = e.ctrlKey || e.metaKey
+    const key = e.key
+    const vertical = key === 'ArrowUp' || key === 'ArrowDown'
+    const page = key === 'PageDown' || key === 'PageUp'
+    if (!search && (t.matches('input, textarea, select') || t.isContentEditable)) {
+      if (key === 'Escape' && overlay && !t.matches('select')) closeOverlay()
+      return
+    }
+    if (command && !e.shiftKey && !e.altKey && (key === 'f' || key === 'k')) {
+      e.preventDefault()
+      focusSearch()
+      return
+    }
+    if (key === 'Escape') {
+      if (e.repeat) return
+      if (search && query) setQuery('')
+      else if (overlay) closeOverlay()
+      else if (search) focusList()
+      else if (multi.size) setMulti(new Set())
+      else if (loop) onClearSelection()
+      else if (query && showList) setQuery('')
+      else if (!wide && song) backToList()
+      else return
+      e.preventDefault()
+      return
+    }
+    // Preserve caret movement, text selection and ordinary typing in the query.
+    if (search && !searchNavigation(e)) return
+    if (overlay && !search && key !== '/' && key !== '?') return
+    if (command) {
+      if (list && !e.shiftKey && !e.altKey && key === 'a' && visibleList.length) {
+        e.preventDefault()
+        setCursor(active?.id ?? visibleList[0].id)
+        setAnchor(active?.id ?? visibleList[0].id)
+        setMulti(new Set(visibleList.map((s) => s.id)))
+      } else if (key === 'z' && !e.shiftKey && !e.altKey && !e.repeat && toast?.undo && !saveError) {
+        e.preventDefault()
+        toast.undo()
+        setToastState(null)
+      }
+      return
+    }
+    if (e.altKey) {
+      if (vertical && !e.shiftKey && userPl && !query && !multi.size && active && active.id === song?.id) {
+        const next = visibleList[index + (key === 'ArrowDown' ? 1 : -1)]
+        e.preventDefault()
+        if (next) movePlaylistSong(userPl.id, active.id, next.id)
+      }
+      return
+    }
+    if (key === '/') {
+      e.preventDefault()
+      focusSearch()
+      return
+    }
+    if (key === '?') {
+      e.preventDefault()
+      setDialog('keys')
+      return
+    }
+    if (t.closest('.pl-about, .pane-resizer, .nav-item:not(.ghost)')) return
+    if ((search || list) && key === 'Enter') {
+      e.preventDefault()
+      const target = active ?? visibleList[0]
+      if (!target || e.repeat) return
+      if (overlay) flushSync(closeOverlay)
+      pickSong(target.id, { toggle: false, range: false })
+      if (wide) focusList()
+      return
+    }
+    if (list && (key === 'ContextMenu' || (e.shiftKey && key === 'F10'))) {
+      const row = active && document.getElementById(`song-${active.id}`)
+      if (!row) return
+      e.preventDefault()
+      row.scrollIntoView({ block: 'nearest' })
+      const rect = row.getBoundingClientRect()
+      songMenu(active, rect.left + 20, rect.bottom)
+      return
+    }
+    const horizontal = key === 'ArrowLeft' || key === 'ArrowRight'
+    const jump = page || key === 'Home' || key === 'End'
+    if (vertical || horizontal || (jump && (list || search || (t === document.body && showList && !song)))) {
+      if (e.shiftKey && !list) return
+      const body = document.getElementById('song-results')
+      const rows = body ? Math.max(1, Math.floor(body.clientHeight / Number(body.dataset.rowHeight)) - 1) : 1
+      const next = moveIndex(key === 'ArrowLeft' ? 'ArrowUp' : key === 'ArrowRight' ? 'ArrowDown' : key, index, visibleList.length, rows, !e.shiftKey)
+      e.preventDefault()
+      if (next === null) return
+      const id = visibleList[next].id
+      // Home/End can target the current song after a manual scroll.
+      if (next === index) document.getElementById(`song-${id}`)?.scrollIntoView({ block: 'nearest' })
+      setCursor(id)
+      if (e.shiftKey) {
+        const a = anchor && multiIds.includes(anchor) ? visibleList.findIndex((s) => s.id === anchor) : -1
+        const start = a >= 0 ? a : index >= 0 ? index : next
+        setAnchor(visibleList[start].id)
+        setMulti(new Set(visibleList.slice(Math.min(start, next), Math.max(start, next) + 1).map((s) => s.id)))
+        return
+      }
+      setAnchor(id)
+      if (multi.size) setMulti(new Set())
+      if ((wide || song) && route.song !== id) go({ song: id }, true)
+      if (!search && body) focusList()
+      if (search && overlay) {
+        flushSync(closeOverlay)
+        document.querySelector<HTMLInputElement>('.library .search input')?.focus()
+      }
+      return
+    }
+    if ((key === 'Backspace' || key === 'Delete') && userPl && !e.shiftKey && !e.repeat && (list || t === document.body)) {
+      const ids = multi.size ? multiIds : active ? [active.id] : []
+      if (!ids.length) return
+      e.preventDefault()
+      removeSongs(ids)
+      return
+    }
+    if (key === ' ') {
+      if (e.shiftKey || t.closest('button, a, summary, [role=button]')) return
+      e.preventDefault()
+      if (!e.repeat) {
+        if (ps.playing) stop()
+        else if (song) play()
+      }
+      return
+    }
+    if (!song || (list && active?.id !== song.id)) return
+    if (key === '+' || key === '=') changeSettings({ transpose: ((settings.transpose + 7) % 12) - 6 }, true)
+    else if (key === '-') changeSettings({ transpose: ((settings.transpose + 17) % 12) - 6 }, true)
+    else if (key === '[' || key === ']') {
+      const tempo = Math.max(20, Math.min(400, effectiveTempo(song, settings) + (key === '[' ? -5 : 5)))
+      changeSettings({ tempo }, true)
+    } else if (key === 'f' && !e.repeat) toggleFavorite(song.id)
+    else if (key === 'm' && !e.repeat) setPrefs((p) => ({ ...p, memorize: !p.memorize }))
+    else if (key === 'e' && !e.repeat) go({ edit: true })
+    else return
+    e.preventDefault()
+  })
+  useEffect(() => {
+    const handle = (event: KeyboardEvent) => onShortcut(event)
+    window.addEventListener('keydown', handle)
+    return () => window.removeEventListener('keydown', handle)
+  }, [])
+
   const dropProps = (p: Playlist) =>
     p.builtin
       ? {}
@@ -825,15 +969,32 @@ export default function App() {
   const editSong: Song | undefined = route.song === 'new' ? { id: newId(), title: '', composer: '', style: 'Medium Swing', key: 'C', transpose: 0, music: '', groove: '', bpm: 0, repeats: 0 } : song
 
 
-  const showList = wide ? !libraryHidden || !song : !song
   const showChart = !!song && (wide || !!route.song)
   const sidebarOpen = layout.sidebarDocked || overlay === 'sidebar'
   const playerOpen = layout.playerDocked || overlay === 'player'
+
+  const navigateSidebar = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (composing(e.nativeEvent) || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+    const buttons = [...e.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>('.nav-item:not(.ghost)')]
+    const next = moveIndex(e.key, buttons.indexOf(e.currentTarget), buttons.length)
+    if (next !== null) {
+      e.preventDefault()
+      buttons[next].focus()
+    } else if (e.key === 'ArrowRight' || e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      if (e.repeat) return
+      flushSync(() => e.currentTarget.click())
+      focusList()
+    }
+  }
 
   const navButton = (id: ListId, label: string, n: number, icon: string, p?: Playlist) => (
     <button
       key={id}
       className={`nav-item${route.list === id ? ' on' : ''}${p && dropOn === p.id ? ' drop' : ''}`}
+      tabIndex={route.list === id ? 0 : -1}
+      aria-current={route.list === id ? 'page' : undefined}
+      onKeyDown={navigateSidebar}
       onClick={() => openList(id)}
       onContextMenu={
         p
@@ -852,10 +1013,11 @@ export default function App() {
   )
 
   const sidebarEl = (
-    <nav className={`sidebar${overlay === 'sidebar' ? ' overlay' : ''}`} aria-label="Library" style={overlay !== 'sidebar' && sidebarW.width ? { width: sidebarW.width } : undefined}>
+    <nav ref={sidebarDialog} role={overlay === 'sidebar' ? 'dialog' : undefined} aria-modal={overlay === 'sidebar' || undefined}
+      className={`sidebar${overlay === 'sidebar' ? ' overlay' : ''}`} aria-label="Library" style={overlay !== 'sidebar' && sidebarW.width ? { width: sidebarW.width } : undefined}>
       <Brand />
       <div className="search">
-        <input type="search" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search songs" />
+        <input type="search" placeholder="Search" {...searchProps} />
       </div>
       <div className="nav-title">Library</div>
       {(
@@ -897,6 +1059,7 @@ export default function App() {
         <button className="btn" onClick={() => setDialog('import')}>
           Import from iReal…
         </button>
+        <button className="btn" onClick={() => setDialog('keys')}>Keyboard shortcuts</button>
         <button className="btn" onClick={() => setDialog('settings')}>
           Settings
         </button>
@@ -1169,6 +1332,7 @@ export default function App() {
                   const items: Menu['items'] = pl ? playlistItems(pl).map((it, i) => (i ? it : { ...it, group: pl.name })) : []
                   items.push({ label: 'Import from iReal…', action: () => setDialog('import'), group: pl ? 'Jazzbook' : undefined }, { label: 'New Playlist', action: () => newPlaylist() })
                   if (!user.playlists.length) items.push({ label: `Start “${SUGGESTED_PLAYLIST}”`, action: () => newPlaylist(SUGGESTED_PLAYLIST, false) })
+                  items.push({ label: 'Keyboard shortcuts', action: () => setDialog('keys') })
                   items.push({ label: 'Settings', action: () => setDialog('settings'), sep: true })
                   // just under the button, right edges lined up (the menu measures itself and stays on screen)
                   const r = e.currentTarget.getBoundingClientRect()
@@ -1182,14 +1346,15 @@ export default function App() {
           {plHead}
           {(!wide || !layout.sidebarDocked) && !(currentList.pl && plCount === 0 && !query) && (
             <div className="search mobile">
-              <input type="search" placeholder={wide ? 'Search' : 'Search songs, composers, styles'} value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search songs" />
+              <input type="search" placeholder={wide ? 'Search' : 'Search songs, composers, styles'} {...searchProps} />
             </div>
           )}
           <SongList
-            songs={currentList.songs}
+            list={visibleList}
+            total={currentList.songs.length}
             sort={currentList.sorted ? prefs.sort : null}
             onSort={(k) => setPrefs((p) => ({ ...p, sort: { key: k, dir: prefs.sort.key === k ? ((-prefs.sort.dir) as 1 | -1) : 1 } }))}
-            selected={route.song}
+            selected={active?.id ?? null}
             multi={multi}
             onSelect={pickSong}
             onContext={songMenu}
@@ -1255,7 +1420,7 @@ export default function App() {
         <main className={`chart-pane${layout.playerDocked ? ' player-docked' : ''}`}>
           <div className="chart-toolbar">
             {!wide && (
-              <button className="btn-icon" onClick={() => (history.state?.app ? history.back() : go({ song: null }, true))} aria-label="Back">
+              <button className="btn-icon" onClick={backToList} aria-label="Back">
                 <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
               </button>
             )}
@@ -1280,12 +1445,12 @@ export default function App() {
                   <path d="M4 6.5h11M4 11h11M4 15.5h7M17 13v7M13.5 16.5h7" />
                 </svg>
               </button>
-              <button className={`btn-icon${user.favorites[song.id] ? ' on' : ''}`} title="Favorite" aria-label="Favorite" onClick={() => toggleFavorite(song.id)}>
+              <button className={`btn-icon${user.favorites[song.id] ? ' on' : ''}`} title="Favorite (F)" aria-label="Favorite" aria-pressed={!!user.favorites[song.id]} onClick={() => toggleFavorite(song.id)}>
                 <svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" fill={user.favorites[song.id] ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.7" /></svg>
               </button>
               <button
                 className={`btn-icon${prefs.memorize ? ' on' : ''}`}
-                title="Memorize mode"
+                title="Memorize mode (M)"
                 aria-label="Memorize mode"
                 aria-pressed={prefs.memorize}
                 onClick={() => setPrefs((p) => ({ ...p, memorize: !prefs.memorize }))}
@@ -1377,6 +1542,7 @@ export default function App() {
                 <span><kbd>Space</kbd> play</span>
                 <span><kbd>↑</kbd><kbd>↓</kbd> next song</span>
                 <span><kbd>/</kbd> search</span>
+                <span><kbd>?</kbd> shortcuts</span>
               </p>
             </div>
           </main>
@@ -1385,7 +1551,8 @@ export default function App() {
       {song && wide && playerOpen && (
         <>
           {overlay === 'player' && <div className="overlay-backdrop" onClick={closeOverlay} />}
-          <aside className={`player-pane${overlay === 'player' ? ' overlay' : ''}`} aria-label="Player">
+          <aside ref={playerDialog} role={overlay === 'player' ? 'dialog' : undefined} aria-modal={overlay === 'player' || undefined}
+            className={`player-pane${overlay === 'player' ? ' overlay' : ''}`} aria-label="Player">
             {overlay === 'player' ? (
               // over the chart it covers its own toolbar button, so it gets a header with Done
               <>
@@ -1435,6 +1602,7 @@ export default function App() {
           }}
         />
       )}
+      {dialog === 'keys' && <KeyboardHelp onClose={() => setDialog(null)} />}
       {dialog === 'settings' && (
         <SettingsDialog
           prefs={prefs}
@@ -1514,6 +1682,7 @@ function RenameInput({ name, onDone }: { name: string; onDone: (name: string | n
       }}
       onBlur={() => finish(v.trim() ? v : null)}
       onKeyDown={(e) => {
+        if (composing(e.nativeEvent)) return
         if (e.key === 'Enter') finish(v.trim() ? v : null)
         else if (e.key === 'Escape') {
           e.stopPropagation()
@@ -1528,30 +1697,76 @@ function RenameInput({ name, onDone }: { name: string; onDone: (name: string | n
 }
 
 /** a dialog, sheet, popover or the sign-in window is open: the page's own shortcuts wait */
-const MODAL = '[role="dialog"], [aria-modal="true"], .popover-catcher, .cl-modalBackdrop'
+const MODAL = '[role="dialog"]:not(.overlay), [aria-modal="true"]:not(.overlay), .popover-catcher, .cl-modalBackdrop'
 function modalOpen(): boolean {
   return !!document.querySelector(MODAL)
 }
 
-function Sheet({ title, onClose, children, close = 'Done' }: { title: string; onClose: () => void; children: React.ReactNode; close?: string }) {
+function KeyboardHelp({ onClose }: { onClose: () => void }) {
+  const cmd = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
+  const groups = [
+    ['Library', [
+      ['Search songs', '/', cmd + ' F', cmd + ' K'],
+      ['Previous or next result', '↑', '↓'],
+      ['Open result and leave search', 'Enter'],
+      ['Jump in the song list', 'Home', 'End', 'PgUp', 'PgDn'],
+      ['Song actions', 'Shift F10'],
+      ['Clear search, selection or loop', 'Esc'],
+    ]],
+    ['Chart', [
+      ['Play or stop', 'Space'],
+      ['Transpose a half step', '−', '+'],
+      ['Change tempo by 5 bpm', '[', ']'],
+      ['Toggle favorite', 'F'],
+      ['Toggle memorize mode', 'M'],
+      ['Edit chart', 'E'],
+      ['Save in editor', cmd + ' S'],
+    ]],
+    ['Song list', [
+      ['Extend selection', 'Shift ↑', 'Shift ↓'],
+      ['Select all results', cmd + ' A'],
+      ['Reorder in your playlist', 'Alt ↑', 'Alt ↓'],
+      ['Remove from your playlist', 'Backspace', 'Delete'],
+      ['Undo while the Undo button shows', cmd + ' Z'],
+    ]],
+  ] as const
+  return (
+    <Sheet title="Keyboard shortcuts" onClose={onClose} focusBody>
+      <div className="shortcut-guide">
+        {groups.map(([name, rows]) => (
+          <section key={name}>
+            <h4>{name}</h4>
+            {rows.map(([action, ...keys]) => (
+              <div key={action}><span>{action}</span><span>{keys.map((key) => <kbd key={key}>{key}</kbd>)}</span></div>
+            ))}
+          </section>
+        ))}
+        <p className="muted">Press <kbd>?</kbd> outside a text field to show these shortcuts. Press <kbd>Esc</kbd> to close.</p>
+      </div>
+    </Sheet>
+  )
+}
+
+function Sheet({ title, onClose, children, close = 'Done', focusBody }: { title: string; onClose: () => void; children: React.ReactNode; close?: string; focusBody?: boolean }) {
+  const ref = useDialogFocus(focusBody ? '.sheet-body' : 'button')
   // Esc closes the sheet, unless the sign-in window is open over it
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('.cl-modalBackdrop')) onClose()
+      if (e.key === 'Escape' && !e.defaultPrevented && !composing(e) && !document.querySelector('.cl-modalBackdrop')) onClose()
     }
     window.addEventListener('keydown', h)
     return () => window.removeEventListener('keydown', h)
   }, [onClose])
   return (
     <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={title}>
+      <div className="sheet" ref={ref} aria-modal="true" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={title}>
         <div className="sheet-head">
           <h3>{title}</h3>
           <button className="sheet-done" onClick={onClose}>
             {close}
           </button>
         </div>
-        <div className="sheet-body">{children}</div>
+        <div className="sheet-body" tabIndex={focusBody ? 0 : undefined}>{children}</div>
       </div>
     </div>
   )
@@ -1805,31 +2020,7 @@ function NavIcon({ kind }: { kind: string }) {
 function DiagramMenu({ x, y, value, onPick, onClose }: { x: number; y: number; value: AppPrefs['diagrams']; onPick: (mode: AppPrefs['diagrams']) => void; onClose: (refocus: boolean) => void }) {
   // x is the button's right edge: the menu lines up under it
   const [ref, pos] = useOnScreen<HTMLDivElement>(x, y, [], true)
-  // the latest onClose, so the app redrawing while the menu is open (the player ticking) doesn't move focus back
-  const close = useRef(onClose)
-  close.current = onClose
-  useEffect(() => {
-    const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('button') ?? [])]
-    items().find((b) => b.getAttribute('aria-checked') === 'true')?.focus()
-    // Esc and Tab close it and give focus back to the button; arrows, Home and End move between the choices
-    const h = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' || e.key === 'Tab') {
-        e.preventDefault()
-        e.stopPropagation()
-        close.current(true)
-        return
-      }
-      const all = items()
-      const i = all.indexOf(document.activeElement as HTMLElement)
-      const n = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? (i < 0 ? all.length - 1 : i - 1) : e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : null
-      if (n === null) return
-      e.preventDefault()
-      e.stopPropagation()
-      all[(n + all.length) % all.length]?.focus()
-    }
-    window.addEventListener('keydown', h, true)
-    return () => window.removeEventListener('keydown', h, true)
-  }, [ref])
+  useMenuKeys(ref, () => onClose(true))
   return (
     <>
       <div className="popover-catcher" onClick={() => onClose(false)} onContextMenu={(e) => (e.preventDefault(), onClose(false))} />
@@ -1858,13 +2049,15 @@ function DiagramMenu({ x, y, value, onPick, onClose }: { x: number; y: number; v
 
 function ContextMenu({ menu, onClose }: { menu: Menu; onClose: () => void }) {
   const [ref, pos] = useOnScreen<HTMLDivElement>(menu.x, menu.y, [menu.items])
+  useMenuKeys(ref, onClose)
   return (
-    <div className="menu" ref={ref} style={pos} onClick={(e) => e.stopPropagation()}>
+    <div className="menu" role="menu" ref={ref} style={pos} onClick={(e) => e.stopPropagation()}>
       {menu.items.map((it, i) => (
         <Fragment key={it.label}>
           {(it.group || it.sep) && i > 0 && <hr />}
           {it.group && <div className="menu-label">{it.group}</div>}
           <button
+            role="menuitem"
             className={it.danger ? 'danger' : ''}
             onClick={() => {
               onClose()

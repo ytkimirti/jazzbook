@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { prettyKey } from '../lib/chords'
 import type { Song } from '../lib/ireal'
 import type { AppPrefs } from '../state/store'
@@ -12,7 +12,8 @@ export interface SelectMods {
 }
 
 interface Props {
-  songs: Song[]
+  list: Song[]
+  total: number
   sort: AppPrefs['sort'] | null // null = keep list order (playlists)
   onSort?: (k: AppPrefs['sort']['key']) => void
   selected: string | null
@@ -95,11 +96,7 @@ function useRowHeight() {
   return row
 }
 
-export function SongList({ songs, sort, onSort, selected, multi, onSelect, onContext, menuFor, query, empty, searchEmpty, editable, dragIds, foot }: Props) {
-  const list = useMemo(() => {
-    const f = filterSongs(songs, query)
-    return sort ? sortSongs(f, sort) : f
-  }, [songs, sort, query])
+export function SongList({ list, total, sort, onSort, selected, multi, onSelect, onContext, menuFor, query, empty, searchEmpty, editable, dragIds, foot }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const ROW = useRowHeight()
   const [scroll, setScroll] = useState(0)
@@ -118,22 +115,24 @@ export function SongList({ songs, sort, onSort, selected, multi, onSelect, onCon
     return () => ro.disconnect()
   }, [])
 
-  // keep selection visible
-  useEffect(() => {
+  // The keyboard cursor must be mounted even on a jump beyond the rendered rows.
+  const active = list.findIndex((s) => s.id === selected)
+  useLayoutEffect(() => {
     const el = ref.current
-    if (!el || !selected) return
-    const i = list.findIndex((s) => s.id === selected)
-    if (i < 0) return
-    const top = i * ROW
+    if (!el) return
+    const top = Math.max(0, active) * ROW
     if (top < el.scrollTop) el.scrollTop = top
     else if (top + ROW > el.scrollTop + el.clientHeight) el.scrollTop = top + ROW - el.clientHeight
-  }, [selected, list, ROW])
+    setScroll(el.scrollTop)
+  }, [active, selected, query, ROW])
 
   const start = Math.max(0, Math.floor(scroll / ROW) - 10)
   const end = Math.min(list.length, Math.ceil((scroll + height) / ROW) + 10)
   // the row being dragged stays mounted even when scrolled out of view
   const shown = list.slice(start, end).map((s, k) => [s, start + k] as const)
   if (lift && (lift.from < start || lift.from >= end)) shown.push([list[lift.from], lift.from])
+
+  if (active >= 0 && (active < start || active >= end) && active !== lift?.from) shown.push([list[active], active])
 
   const topOf = (i: number) => {
     if (!lift) return i * ROW
@@ -202,8 +201,12 @@ export function SongList({ songs, sort, onSort, selected, multi, onSelect, onCon
         {editable && <span className="row-remove" />}
         <span className="row-more" />
       </div>
-      <div className="list-body" ref={ref} onScroll={(e) => setScroll(e.currentTarget.scrollTop)} role="listbox" aria-label="Songs" aria-multiselectable={!!multi}>
-        {!list.length && (query.trim() && songs.length && searchEmpty ? searchEmpty : typeof empty === 'string' || !empty ? <div className="list-empty">{empty ?? 'No songs'}</div> : empty)}
+      <div className="list-body" ref={ref} id="song-results" tabIndex={list.length ? 0 : -1}
+        data-row-height={ROW} aria-activedescendant={active >= 0 ? `song-${selected}` : undefined}
+        onFocus={(e) => {
+          if (e.target === e.currentTarget && e.target.matches(':focus-visible') && active >= 0) document.getElementById(`song-${selected}`)?.scrollIntoView({ block: 'nearest' })
+        }} onScroll={(e) => setScroll(e.currentTarget.scrollTop)} role="listbox" aria-label="Songs" aria-multiselectable={!!multi}>
+        {!list.length && (query.trim() && total && searchEmpty ? searchEmpty : typeof empty === 'string' || !empty ? <div className="list-empty">{empty ?? 'No songs'}</div> : empty)}
         <div style={{ height: list.length * ROW, position: 'relative' }}>
           {shown.map(([s, i]) => {
             const on = multi?.size ? multi.has(s.id) : selected === s.id
@@ -211,10 +214,16 @@ export function SongList({ songs, sort, onSort, selected, multi, onSelect, onCon
               <div
                 key={s.id}
                 role="option"
+                id={`song-${s.id}`}
+                aria-posinset={i + 1}
+                aria-setsize={list.length}
                 aria-selected={on}
                 className={`list-row${on ? ' selected' : ''}${selected === s.id && multi?.size ? ' current' : ''}${i % 2 ? ' odd' : ''}${drag === i ? ' dragging' : ''}${dropAt === i && drag !== i ? (drag !== null && drag < i ? ' drop-after' : ' drop-before') : ''}${lift?.from === i ? ' lifted' : ''}${menuFor === s.id ? ' menu-open' : ''}`}
                 style={{ top: topOf(i) }}
-                onClick={(e) => onSelect(s.id, { toggle: e.metaKey || e.ctrlKey, range: e.shiftKey })}
+                onClick={(e) => {
+                  ref.current?.focus({ preventScroll: true })
+                  onSelect(s.id, { toggle: e.metaKey || e.ctrlKey, range: e.shiftKey })
+                }}
                 onContextMenu={(e) => {
                   e.preventDefault()
                   onContext(s, e.clientX, e.clientY)
@@ -285,6 +294,7 @@ export function SongList({ songs, sort, onSort, selected, multi, onSelect, onCon
                 {editable && (
                   <button
                     className="row-remove"
+                    tabIndex={-1}
                     aria-label={`Remove ${s.title} from this playlist`}
                     title="Remove from playlist"
                     onClick={(e) => {
@@ -299,6 +309,7 @@ export function SongList({ songs, sort, onSort, selected, multi, onSelect, onCon
                 )}
                 <button
                   className="row-more"
+                  tabIndex={-1}
                   aria-label="More"
                   onClick={(e) => {
                     e.stopPropagation()
@@ -317,7 +328,7 @@ export function SongList({ songs, sort, onSort, selected, multi, onSelect, onCon
           })}
         </div>
       </div>
-      <div className={`list-foot${foot || query.trim() ? '' : ' plain'}`}>{foot ?? (query.trim() ? `${list.length.toLocaleString()} of ${songs.length.toLocaleString()} songs` : `${list.length.toLocaleString()} song${list.length === 1 ? '' : 's'}`)}</div>
+      <div className={`list-foot${foot || query.trim() ? '' : ' plain'}`}>{foot ?? (query.trim() ? `${list.length.toLocaleString()} of ${total.toLocaleString()} songs` : `${list.length.toLocaleString()} song${list.length === 1 ? '' : 's'}`)}</div>
     </div>
   )
 }

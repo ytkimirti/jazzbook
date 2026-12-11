@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { prettyKey } from '../lib/chords'
 import type { Song } from '../lib/ireal'
 import { togglePlaylistSongs, type Playlist } from '../state/store'
+import { composing, moveIndex, useDialogFocus } from './keyboard'
 import { rankSongs } from './SongList'
 
 const ROW = 46
@@ -27,6 +28,7 @@ interface Props {
 }
 
 export function SongPicker({ playlist, songs, favorites, viewed, onClose }: Props) {
+  const dialog = useDialogFocus('input')
   const [query, setQuery] = useState('')
   const [scope, setScope] = useState<Scope>('all')
   const [active, setActive] = useState(0)
@@ -66,7 +68,6 @@ export function SongPicker({ playlist, songs, favorites, viewed, onClose }: Prop
     setScroll(0)
   }, [query, scope])
   useEffect(() => {
-    input.current?.focus()
     const el = body.current
     if (!el) return
     const ro = new ResizeObserver(() => setHeight(el.clientHeight))
@@ -86,19 +87,24 @@ export function SongPicker({ playlist, songs, favorites, viewed, onClose }: Prop
   const toggle = (s: Song) => togglePlaylistSongs(playlist.id, [s.id])
 
   const onKey = (e: React.KeyboardEvent) => {
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (composing(e.nativeEvent) || e.altKey || e.defaultPrevented) return
+    if (e.metaKey || e.ctrlKey) {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault()
+        onClose()
+      }
+      return
+    }
+    const typing = e.target === input.current
+    if (typing && (e.shiftKey || e.key === 'Home' || e.key === 'End')) return
+    const next = moveIndex(e.key, touch && !arrowPicked ? -1 : active, results.length, Math.max(1, Math.floor(height / ROW) - 1))
+    if (next !== null) {
       e.preventDefault()
-      const d = e.key === 'ArrowDown' ? 1 : -1
       setArrowPicked(true)
-      setActive((a) => Math.max(0, Math.min(results.length - 1, a + d)))
-    } else if (e.key === 'PageDown' || e.key === 'PageUp') {
+      setActive(next)
+    } else if (e.key === 'Enter' && typing) {
       e.preventDefault()
-      const d = Math.max(1, Math.floor(height / ROW) - 1) * (e.key === 'PageDown' ? 1 : -1)
-      setArrowPicked(true)
-      setActive((a) => Math.max(0, Math.min(results.length - 1, a + d)))
-    } else if (e.key === 'Enter' && e.target === input.current) {
-      e.preventDefault()
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey) return onClose()
+      if (e.repeat) return
       if (enterAction(touch, arrowPicked) === 'hide-keyboard') {
         input.current?.blur()
         return
@@ -133,7 +139,7 @@ export function SongPicker({ playlist, songs, favorites, viewed, onClose }: Prop
 
   return (
     <div className="sheet-backdrop picker-backdrop" onClick={onClose}>
-      <div className="sheet picker" role="dialog" aria-label={`Add songs to ${playlist.name}`} onClick={(e) => e.stopPropagation()} onKeyDown={onKey}>
+      <div ref={dialog} className="sheet picker" aria-modal="true" role="dialog" aria-label={`Add songs to ${playlist.name}`} onClick={(e) => e.stopPropagation()} onKeyDown={onKey}>
         <div className="sheet-head">
           <div className="picker-title">
             <h3>Add songs</h3>
@@ -180,7 +186,7 @@ export function SongPicker({ playlist, songs, favorites, viewed, onClose }: Prop
         <div className="picker-body" ref={body} onScroll={(e) => setScroll(e.currentTarget.scrollTop)}
           // phones: touching the list puts the keyboard away so the whole list shows
           onTouchStart={() => document.activeElement === input.current && input.current?.blur()}
-          id="picker-results" role="listbox" aria-multiselectable>
+          id="picker-results" tabIndex={-1} role="listbox" aria-multiselectable>
           {!results.length && (
             <div className="list-empty">{query ? `Nothing matches “${query}”` : scope === 'favorites' ? 'No favorites yet' : scope === 'recent' ? 'No songs viewed yet' : 'No songs'}</div>
           )}
@@ -193,6 +199,8 @@ export function SongPicker({ playlist, songs, favorites, viewed, onClose }: Prop
                   key={s.id}
                   id={`pick-${s.id}`}
                   role="option"
+                  aria-posinset={i + 1}
+                  aria-setsize={results.length}
                   aria-selected={on}
                   className={`pick-row${on ? ' on' : ''}${i === active && (!touch || arrowPicked) ? ' active' : ''}`}
                   style={{ top: i * ROW }}
@@ -225,7 +233,7 @@ export function SongPicker({ playlist, songs, favorites, viewed, onClose }: Prop
           <span>
             {results.length.toLocaleString()} {query ? 'matches' : 'songs'}
           </span>
-          <span className="picker-keys">↑↓ move · Enter adds or removes · Esc closes</span>
+          <span className="picker-keys">↑↓ move · Enter toggles · Esc clears or closes</span>
         </div>
       </div>
     </div>

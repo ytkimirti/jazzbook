@@ -4,6 +4,7 @@ import { serializeMusic } from '../lib/chart'
 import { MAJOR_KEYS, MINOR_KEYS, type Spelling } from '../lib/chords'
 import type { Song } from '../lib/ireal'
 import { musicToText, textToCells } from '../lib/textchart'
+import { composing, useDialogFocus } from './keyboard'
 import { ChartView } from './ChartView'
 
 interface Props {
@@ -46,6 +47,7 @@ const MARKS: [string, string, string?][] = [
 
 export function Editor({ song: initial, dirtyRef, onSave, onCancel, notation, spelling }: Props) {
   // Keep the draft relative to the version the user opened, across tab and sync updates.
+  const dialog = useDialogFocus(matchMedia('(pointer: coarse)').matches ? 'button' : initial.music ? 'textarea' : 'input')
   const [song] = useState(initial)
   const [saving, setSaving] = useState(false)
   const [meta, setMeta] = useState({ title: song.title, composer: song.composer, style: song.style, key: song.key, groove: song.groove, bpm: song.bpm, repeats: song.repeats })
@@ -71,11 +73,21 @@ export function Editor({ song: initial, dirtyRef, onSave, onCancel, notation, sp
     }
   }, [dirty, dirtyRef])
 
+  const cancel = () => {
+    if (saving || (dirty && !confirm('Discard your changes?'))) return
+    dirtyRef.current = false
+    onCancel()
+  }
+
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 's') {
+      if (composing(e) || e.defaultPrevented || e.altKey || document.querySelector('.cl-modalBackdrop')) return
+      if (e.key === 'Escape' && !e.repeat && !document.activeElement?.matches('select, input[list]')) {
         e.preventDefault()
-        save()
+        cancel()
+      } else if ((e.metaKey || e.ctrlKey) && e.key === 's') {
+        e.preventDefault()
+        if (!e.repeat) save()
       }
     }
     window.addEventListener('keydown', h)
@@ -117,13 +129,9 @@ export function Editor({ song: initial, dirtyRef, onSave, onCancel, notation, sp
   }
 
   return (
-    <div className="editor">
+    <div className="editor" ref={dialog} role="dialog" aria-modal="true" aria-label="Chart editor">
       <div className="editor-bar">
-        <button className="btn" disabled={saving} onClick={() => {
-          if (dirty && !confirm('Discard your changes?')) return
-          dirtyRef.current = false
-          onCancel()
-        }}>
+        <button className="btn" disabled={saving} onClick={cancel}>
           Cancel
         </button>
         <div className="editor-title">{song.music ? 'Edit Chart' : 'New Chart'}</div>
@@ -210,7 +218,11 @@ export function Editor({ song: initial, dirtyRef, onSave, onCancel, notation, sp
             className="chart-text"
             value={text}
             onChange={(e) => setText(e.target.value)}
-            onFocus={() => (touched.current = true)}
+            onFocus={(e) => {
+              // Keyboard entry starts where the keypad would append a chord.
+              if (!touched.current) e.currentTarget.setSelectionRange(text.length, text.length)
+              touched.current = true
+            }}
             spellCheck={false}
             autoCapitalize="off"
             autoCorrect="off"

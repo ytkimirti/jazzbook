@@ -28,7 +28,11 @@ A free chord-chart player for jazz standards and more. It runs in the browser on
 
 ## Keyboard
 
-`Space` plays and stops, arrow keys move between songs, `+` and `-` transpose, `/` focuses search, `Cmd/Ctrl+S` saves in the editor.
+Press `?` for the shortcut guide. Use `/` or `Cmd/Ctrl+F` to search. Press `↑` or `↓` to cycle through results while typing, then `Enter` to open the result and leave search. On a narrow screen, the list stays visible until you press Enter.
+
+In the song list, `Home`, `End`, `Page Up` and `Page Down` jump through results. Hold Shift to extend a selection. `Shift+F10` opens song actions. In your own unfiltered playlist, `Alt+↑` and `Alt+↓` reorder the open song.
+
+`Space` plays or stops, `+` and `-` transpose, and `[` and `]` change the tempo by 5 bpm. Use `F` for favorites, `M` for memorize mode, `E` to edit and `Cmd/Ctrl+S` to save.
 
 ## Develop
 

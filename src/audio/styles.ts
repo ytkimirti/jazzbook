@@ -233,10 +233,14 @@ function richVoicing(c: Chord, rich: boolean, revoice = false): number[] {
   return v
 }
 
+export function swingRatio(tempo: number): number {
+  return Math.max(RHYTHM_TUNING.swingFast, Math.min(RHYTHM_TUNING.swingTop, RHYTHM_TUNING.swingTop - Math.max(0, tempo - 170) * RHYTHM_TUNING.swingSlope))
+}
+
 function swing8(beat: number, tempo: number): number {
-  // position of the swung "and" of a beat
-  const ratio = tempo > 220 ? 0.58 : tempo > 160 ? 0.62 : 0.66
-  return beat + ratio
+  // position of the swung "and" of a beat: the play-along drummers' ride skip lands near the triplet up to about 170 bpm
+  // (0.67-0.72 of the beat measured at 117-172 bpm) and straightens as it gets faster
+  return beat + swingRatio(tempo)
 }
 
 // ---- bass helpers ----
@@ -558,11 +562,16 @@ const BANK_BOSSA = parseFigures('bo', CORPUS_BOSSA_RHYTHMS)
 // differs), repVel scales its recorded dynamics, repMix blends in the running velocity walk, repAnchor pulls its voicings toward
 // the last chord's register, repSkip leaves the changes it skipped to the bass, drift/driftAr move the dynamics slowly from phrase
 // to phrase, repGoal/repDensity steer a phrase's hit count (a little under what the pianists play, leaving sparse comping room).
-// velAr/velStep/velMicro/velAcc shape the running velocity walk for everything else.
+// velAr/velStep/velMicro/velAcc shape the running velocity walk for everything else. Feel (fitted to the Autumn Leaves play-along
+// at 172 bpm and the drummers' ride on five recordings): swingTop/swingSlope/swingFast place the swung eighth in the beat for the
+// whole band (swingTop up to 170 bpm, straightening by swingSlope per bpm down to swingFast); upJit (seconds) is how far a comping
+// upbeat strays from it (at most a tenth of a beat); holdUp/holdDown are how often crisp comping (swing and waltz, normal and busy,
+// not slow) holds an upbeat or downbeat chord into the space after it, with no minimum length;
+// swingCalm tilts how busy swing comping is.
 export const RHYTHM_TUNING = {
   mismatch: 2.8, spread: 1.3, tilt: 0.11, auto: 0.10, energy: 2.2, head: 0.35, density: 3.0, sparse: 2.6, corpus: true,
   warm: 0.01, slowFrom: 126, land: 0.07, topCap: 77, pushStab: 0.91, ringGap: 4,
-  skip: 0.19, fillLong: 0.53, fillStab: 0.51,
+  skip: 0.19, fillLong: 0.53, fillStab: 0.51, swingTop: 0.69, swingSlope: 0.0016, swingFast: 0.58, upJit: 0.035, holdUp: 0.35, holdDown: 0.5, swingCalm: 0.05,
   replay: 0.59, repClass: 1.4, repVel: 0.117, repMix: 0.48, repAnchor: 0.74, repSkip: 0.32, drift: 0.021, driftAr: 0.55, repGoal: 4, repDensity: 0.9,
   velAr: 0.86, velStep: 0.051, velMicro: 0.018, velAcc: 0.15,
 }
@@ -685,7 +694,7 @@ function chooseRhythm(energy: number, head: boolean, tempo: number, density: num
     if (figureWeights.size > 256) figureWeights.clear()
     const fastTempoPenalty = bank === BANK_FAST ? Math.max(0, tempo - 255) / 60 : Math.max(0, tempo - 175) / 55
     // Leave breathing room for a soloist playing over the track (especially in slow ballads)
-    const calmBias = mode === 'ballad' ? -0.60 : -0.20
+    const calmBias = mode === 'ballad' ? -0.60 : mode === 'swing' && !compSustain ? RHYTHM_TUNING.swingCalm : -0.20
     if (density === 0) {
       // exponential tilt shifts the mean with energy, head, tempo and phrase momentum without crushing the natural variance
       const shift = (energy - .55) * RHYTHM_TUNING.energy - (head ? RHYTHM_TUNING.head : 0) - (mode === 'swing' ? fastTempoPenalty : 0)
@@ -774,6 +783,8 @@ function chooseRhythm(energy: number, head: boolean, tempo: number, density: num
   compRhythmIndex = weightedIndex(weights)
   compRhythm = RHYTHMS[compRhythmIndex]
 }
+let drumRole = '' // the role of the last bar the drummer played: the out head starts with a crash
+let compSustain = false // a ballad taken up to swing tempo: comps with swing figures but stays calm and holds its chords
 let compTop = 67
 let compCenter = 59
 let compHarmony = ''
@@ -813,6 +824,7 @@ function resetSwingPhrase() {
 /** Two-bar figures from real pianists, with pushes and landings added where a change would go unheard. */
 function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompMode = 'swing', sustain = false) {
   if (m.long) return
+  compSustain = sustain
   const B = m.beats
   const straight = mode === 'bossa'
   const winBeats = mode === 'waltz' ? 6 : 8
@@ -926,6 +938,9 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
   compTie = false
   compTieUntil = 0
   compAnticipation = ''
+  // upbeats are placed by feel, not by a grid: the recorded pianists' land within about a tenth of a beat of the swing point
+  const jitAmp = (mode === 'swing' || mode === 'waltz') ? Math.min(.1, RHYTHM_TUNING.upJit * tempo / 60) : 0
+  const jit = hits.map((t) => (jitAmp > 0 && t % 1 > .2 ? (rand() + rand() - 1) * jitAmp : 0))
   for (const [i, t] of hits.entries()) {
     const harmony = harmonyIndex(t)
     const push = harmony === m.chords.length
@@ -936,8 +951,8 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     // Correlated laid-back swing pocket (tighter at up-tempo and straight bossa)
     const pocketScale = straight ? .45 : tempo >= 200 ? .55 : 1.0
     compPocket = Math.max(-.014, Math.min(.024, compPocket * .58 + (rand() - .42) * .018))
-    const time = Math.max(0, t + (compPocket + (rand() - .5) * .012) * pocketScale)
     const up = t % 1 > .2
+    const time = Math.max(0, t + (compPocket + (rand() - .5) * .012) * pocketScale + jit[i])
     // True held-anticipation boundary: pushed chords ring into beats 1-2 of the next bar; non-push repeated chords carry smoothly over the barline without blocking next bar's upbeats
     let boundary = m.chords[harmony + 1]?.beat
     if (boundary === undefined) {
@@ -949,7 +964,8 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
         boundary = B
       }
     }
-    const end = Math.min(boundary, hits[i + 1] ?? Infinity)
+    // a chord stops before the next one, wherever its upbeat was placed
+    const end = Math.min(boundary, (hits[i + 1] ?? Infinity) + Math.min(0, jit[i + 1] ?? 0))
     const written = rings.get(t)
     let length: number
     if (written !== undefined && compFromCorpus) {
@@ -978,6 +994,9 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     const following = hits[i + 1] ?? B + nextFigure
     const stabs = (mode === 'swing' || mode === 'waltz') && !sustain && (!push || rand() < RHYTHM_TUNING.pushStab) && (m.density ?? 0) >= 0
       && (written !== undefined || rand() < RHYTHM_TUNING.fillStab) && compFromCorpus && following - t < RHYTHM_TUNING.ringGap
+    // swing and waltz at normal and busy comping, above slow tempos: the recorded pianists hold fewer chords and shorter
+    // (Autumn Leaves at 172: median length about half a beat, mostly quarter to three-quarter beat "dits")
+    const crisp = (mode === 'swing' || mode === 'waltz') && !sustain && (m.density ?? 0) >= 0 && tempo >= RHYTHM_TUNING.slowFrom
     const warm = RHYTHM_TUNING.warm + (1 - RHYTHM_TUNING.warm) * Math.max(0, Math.min(1, (RHYTHM_TUNING.slowFrom - tempo) / 36))
     if (stabs && rand() >= warm) {
       // keep the pianist's own length
@@ -987,10 +1006,10 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     } else if (!nextIsClose && avail >= .75) {
       const holdWarm = mode === 'bossa'
         ? rand() < .88
-        : (push || prevWasPickup || !up || rand() < .72)
+        : (push || prevWasPickup || rand() < (!crisp ? (up ? .72 : 1) : up ? RHYTHM_TUNING.holdUp : RHYTHM_TUNING.holdDown))
       if (holdWarm) {
         const fill = mode === 'bossa' ? (.70 + rand() * .20) : (.62 + rand() * .26)
-        length = Math.max(length, Math.min(avail, Math.max(.82, avail * fill)))
+        length = Math.max(length, Math.min(avail, Math.max(crisp ? 0 : .82, avail * fill)))
       } else {
         // Occasional crisp punchy comp stab (still present and woody, never a tiny 0.12b blip)
         length = Math.max(length, Math.min(avail, .36 + rand() * .26))
@@ -1142,6 +1161,8 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number): {
     return { notes, drums }
   }
 
+  const lastRole = drumRole
+  drumRole = m.role ?? ''
   switch (style.family) {
     case 'swing':
     case 'twofeel':
@@ -1171,6 +1192,21 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number): {
           D(B - 1, 'brushTap', 0.5)
           D(s8(B - 1), 'snare', 0.24)
         }
+      } else if ((style.family === 'swing' || style.family === 'twofeel') && (m.role === 'intro' || m.role === 'head' || m.role === 'out')) {
+        // the heads: the play-along drummers keep time on closed hi-hat (brushes when it is slow) and save the ride for the solos
+        const slow = tempo < 120
+        for (let b = 0; b < B; b++) {
+          if (slow) {
+            D(b, 'brush', 0.6)
+            if (b % 2 === 1) D(b, 'brushTap', 0.4)
+          } else D(b, 'hat', b % 2 === 1 ? 0.62 : 0.48)
+          if (b % 2 === 1) D(s8(b), slow ? 'brushTap' : 'hat', slow ? 0.22 : 0.32)
+          D(b, 'kick', 0.08)
+        }
+        // a soft cross-stick on 4 now and then
+        for (let b = 3; b < B; b += 4) if (!slow && rand() < 0.35) D(b, 'rim', 0.22 + rand() * 0.08)
+        if (m.role === 'out' && lastRole !== 'out') D(0, 'crash', 0.24 + 0.15 * e)
+        if (m.final || (m.sectionEnd && rand() < 0.2 + 0.3 * e)) swingFill(D, B, tempo, m.final ? 0.85 : e * 0.7)
       } else {
         for (let b = 0; b < B; b++) {
           // Real jazz swing leans into beats 2 and 4 with a warm, tucked skip note

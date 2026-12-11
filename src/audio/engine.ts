@@ -6,7 +6,8 @@ import { compClass } from './voicing'
 import type { Song } from '../lib/ireal'
 import { clickDrum, playDrum, type ClickSound, type Drum } from './drums'
 import { KIT, kitFile } from './kit'
-import { ending, generate, primeHarmony, resetGenerators, styleFor, STYLES, type Role, type StyleDef, type Track } from './styles'
+import { ending, generate, primeHarmony, resetGenerators, styleFor, STYLES, swingRatio, type MeasureInput, type Role, type StyleDef, type Track } from './styles'
+import { swingPianist } from './swingPiano'
 
 export const INSTRUMENTS: Record<string, { name: string; lo: number; hi: number; release: number; tracks: Track[] }> = {
   piano: { name: 'Piano', lo: 36, hi: 84, release: 0.25, tracks: ['chords', 'pad'] },
@@ -257,7 +258,7 @@ export function buildPerformance(song: Song, s: PlaySettings, startAt = 0, first
       if (!instrument) continue
       // a chord is rolled gently from the bottom up (warmer spread on held ballad piano chords, guitar strums), and its top voice sings
       const baseRoll = n.track === 'chords' ? ROLL[instrument] ?? 0 : 0
-      const roll = n.track === 'chords' && instrument === 'piano' && spb >= 0.63 && n.d >= 0.75 ? 0.009 : baseRoll
+      const roll = n.roll ?? (n.track === 'chords' && instrument === 'piano' && spb >= 0.63 && n.d >= 0.75 ? 0.009 : baseRoll)
       const sorted = [...n.notes].sort((x, y) => x - y)
       const top = sorted.length > 2 ? sorted[sorted.length - 1] : -1
       for (const [i, midi] of sorted.entries()) {
@@ -273,6 +274,22 @@ export function buildPerformance(song: Song, s: PlaySettings, startAt = 0, first
       }
     }
     if (inst('drums')) for (const d of drums) events.push({ time: at + d.t * spb, kind: 'drum', drum: d.drum, vel: d.v })
+  }
+  // Keep the pianist's choices independent of drum fills and walking lines.
+  let pianoSeed = (song.title.length * 7919 + 13 + firstPass * 7907) % 2147483646 + 1
+  const playPhrase = swingPianist(() => (pianoSeed = pianoSeed * 48271 % 2147483647) / 2147483647)
+  // Use one pianist throughout a tune. In mixed meter the existing player
+  // carries its pickups and held notes across the meter changes.
+  const phrasePiano = (inst('chords') || style.chords) === 'piano' && measures.every(m => m.beats === 4 && m.time === '44')
+  const phrase: MeasureInput[] = []
+  let lastPiano: number[] | undefined
+  let phraseStart = 0, phraseTempo = 0
+  const flushPiano = () => {
+    if (!phrase.length) return
+    const notes = playPhrase(phrase, phraseTempo, swingRatio(phraseTempo), lastPiano)
+    lastPiano = notes.at(-1)?.notes ?? lastPiano
+    emit(notes, [], phraseStart, 60 / phraseTempo)
+    phrase.length = 0
   }
   const group = (x: Slot) => (x.intro ? -1 : x.chorus)
   const isTrade = (x: Slot) => !x.intro && drumsFour(x.chorus, x.k - (chorusFirst.get(x.chorus) ?? 0))
@@ -419,7 +436,13 @@ export function buildPerformance(song: Song, s: PlaySettings, startAt = 0, first
         final,
       },
       tempo,
+      phrasePiano,
     )
+    if (!gen.piano || gen.piano.first || tempo !== phraseTempo || phrase.length === 4) flushPiano()
+    if (gen.piano) {
+      if (!phrase.length) { phraseStart = time; phraseTempo = tempo }
+      phrase.push(gen.piano)
+    }
     heldIn = ringOn > 0
     if (nextTrade && !trade) for (const n of gen.notes) n.d = Math.max(0.1, Math.min(n.d, m.beats - n.t - 0.05))
     emit(gen.notes, gen.drums, time, spb)
@@ -443,9 +466,10 @@ export function buildPerformance(song: Song, s: PlaySettings, startAt = 0, first
     }
     time += m.beats * spb
   }
+  flushPiano()
   let end = time
   if (finalChord) {
-    const fin = ending(style, finalChord, finalBeats, !!inst('pad'))
+    const fin = ending(style, finalChord, finalBeats, !!inst('pad'), lastPiano)
     emit(fin.notes, fin.drums, time, finalSpb)
     end = time + Math.max(3, finalBeats) * finalSpb
   }

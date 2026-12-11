@@ -466,6 +466,27 @@ function corpusShapes(c: Chord, next: Chord | null): CorpusRow[] {
   return out
 }
 
+// Playable hand positions for a whole-phrase search. Use the recorded
+// shapes as vocabulary, keeping the defining tones audible for practice.
+export function pianoVoices(c: Chord, next: Chord | null, range: [number, number] | undefined, bass: boolean, rich: boolean) {
+  const root = pitchClass(c.root)
+  const tones = chordTones(c.quality)
+  const voices: { notes: number[]; weight: number }[] = []
+  for (const row of corpusShapes(c, next)) {
+    if (row.shape.length < (rich ? 4 : 3) || row.shape.length > 6) continue
+    if ((tones.third !== null && !row.pcs3.length) || (tones.seventh !== null && !row.pcs7.length)) continue
+    const min = Math.max(row.minLo, range?.[0] ?? 0, bass ? 48 : 43)
+    const max = Math.min(range?.[1] ?? 84, 76)
+    const rooted = row.shape.some(n => n % 12 === 0)
+    for (let base = root + 12 * Math.ceil((min - row.lo0 - root) / 12); base + row.hi0 <= max; base += 12) {
+      if (base + row.lo0 > 62) break
+      voices.push({ notes: row.shape.map(n => base + n), weight: .29 * row.prior + (!bass && !rooted ? 4 : 0) })
+    }
+  }
+  if (!voices.length) voices.push({ notes: swingVoice(c, null, rich ? 5 : 4, 67, 13, false, () => .5, range), weight: 0 })
+  return voices
+}
+
 // weights fitted against the multi-pillar v4 benchmark; the offline corpus scripts adjust them to compare settings
 // noise/octNoise randomise the shape and octave choice; liveNoise/liveOctNoise replace them in swing and waltz (ballads and
 // bossa keep the calmer ones), where the recorded pianists move the top voice about half again as far as Jazzbook did (v7

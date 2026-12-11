@@ -12,6 +12,7 @@ import {
 export type Track = 'chords' | 'pad' | 'bass' | 'drums'
 
 export interface NoteEvent {
+  roll?: number // seconds between fingers on a piano chord
   t: number // beats from measure start
   d: number // beats
   notes: number[]
@@ -1177,8 +1178,9 @@ function withoutW(m: MeasureInput): MeasureInput {
   return { ...m, chords, next, afterNext }
 }
 
-export function generate(style: StyleDef, input: MeasureInput, tempo: number): { notes: NoteEvent[]; drums: DrumEvent[] } {
+export function generate(style: StyleDef, input: MeasureInput, tempo: number, phrasePiano = false): { notes: NoteEvent[]; drums: DrumEvent[]; piano?: MeasureInput } {
   const m = withoutW(input)
+  let piano: MeasureInput | undefined
   const notes: NoteEvent[] = []
   const drums: DrumEvent[] = []
   const B = m.beats
@@ -1224,6 +1226,8 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number): {
           const ch = changes(m)
           comp(m, notes, ch.length > 1 ? ch.map((b) => [b, 1.8] as [number, number]) : [[0, B - 0.1, 0.5], [s8(2), 1.2, 0.35]])
         }
+      } else if (phrasePiano && !m.long && B === 4 && style.family !== 'balladSwing') {
+        piano = m
       } else swingComp(m, notes, tempo, 'swing', style.family === 'balladSwing')
       // drums (restrained jazz trio pocket matched to real play-along recordings)
       if (brushes) {
@@ -1526,7 +1530,7 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number): {
     bassPlan = null
     return { notes: [], drums }
   }
-  return { notes, drums }
+  return { notes, drums, piano }
 }
 
 type Hitter = (t: number, drum: Drum, v: number) => void
@@ -1597,11 +1601,11 @@ function drumSolo(D: Hitter, B: number, bar: number, sub: 3 | 4, brushes: boolea
 }
 
 /** the final chord after the last bar: the band lands together and lets it ring */
-export function ending(style: StyleDef, c: Chord, beats: number, pad: boolean): { notes: NoteEvent[]; drums: DrumEvent[] } {
+export function ending(style: StyleDef, c: Chord, beats: number, pad: boolean, last = prevVoicing): { notes: NoteEvent[]; drums: DrumEvent[] } {
   const notes: NoteEvent[] = []
   const drums: DrumEvent[] = []
   const hold = Math.max(3, beats)
-  notes.push({ t: 0, d: hold, notes: voiceFor(c, prevVoicing, voiceMode), v: 0.64, track: 'chords' })
+  notes.push({ t: 0, d: hold, notes: voiceFor(c, last, voiceMode), v: 0.64, track: 'chords' })
   notes.push({ t: 0, d: hold, notes: [inRange(root(c), 28, 40)], v: 0.85, track: 'bass' })
   if (pad) notes.push({ t: 0, d: hold, notes: voiceChord(c, null).map((n) => n + 12), v: 0.35, track: 'pad' })
   const soft = !!style.brushes || style.family === 'ballad' || style.family === 'popBallad' || style.family === 'bossa'

@@ -295,6 +295,63 @@ describe('band arrangement', () => {
   })
 })
 
+describe('swing piano phrases', () => {
+  const song = songs.find(s => s.title === 'Autumn Leaves')!
+  const settings = { ...DEFAULT_SETTINGS, countIn: 'off' as const, tempo: 172, repeats: 3 }
+
+  test('the head leaves space through the turnaround and gives pickups a lighter touch', () => {
+    const perf = buildPerformance(song, settings)
+    const bar = 4 * 60 / settings.tempo
+    const hits: { time: number; dur: number; vel: number }[] = []
+    for (const e of perf.events) {
+      if (e.kind !== 'note' || e.track !== 'chords' || e.time >= 32 * bar) continue
+      if (hits.length && e.time - hits.at(-1)!.time < .04) continue
+      hits.push(e)
+    }
+    for (const [i, h] of hits.entries()) {
+      expect(h.dur).toBeGreaterThan(.12)
+      if (i) {
+        expect(h.time - hits[i - 1].time).toBeGreaterThan(.2)
+        expect(h.time).toBeGreaterThan(hits[i - 1].time + hits[i - 1].dur)
+      }
+    }
+    const mean = (hs: typeof hits) => hs.reduce((sum, h) => sum + h.vel, 0) / hs.length
+    expect(mean(hits.filter(h => h.dur < .22))).toBeLessThan(mean(hits.filter(h => h.dur > .45)))
+    for (let b = 26; b < 32; b++) {
+      const count = hits.filter(h => h.time >= b * bar && h.time < (b + 1) * bar).length
+      expect(count).toBeLessThanOrEqual(3)
+    }
+  })
+
+  test('a change in piano density leaves the rhythm section alone', () => {
+    const backing = (comping: 'normal' | 'sparse' | 'busy') =>
+      buildPerformance(song, { ...settings, comping }).events.filter(e => e.kind === 'drum' || e.track === 'bass')
+    expect(backing('normal')).toEqual(backing('sparse'))
+    expect(backing('normal')).toEqual(backing('busy'))
+  })
+
+  test('density still changes the rhythm when every bar has two chords', () => {
+    const chain = songs.find(s => s.title === 'II-V Chain')!
+    const hits = (repeats: number, comping: 'normal' | 'sparse' | 'busy') => {
+      const { events } = buildPerformance(chain, { ...settings, repeats, comping })
+      const piano = events.filter(e => e.kind === 'note' && e.track === 'chords')
+      return piano.filter((e, i) => !i || e.time - piano[i - 1].time > .05).length
+    }
+    for (const repeats of [2, 3]) {
+      const normal = hits(repeats, 'normal')
+      expect(hits(repeats, 'sparse')).toBeLessThan(normal)
+      expect(hits(repeats, 'busy')).toBeGreaterThan(normal)
+    }
+  })
+
+  test('a two-beat chord followed by two single beats leaves no room for an extra head hit', () => {
+    const cute = songs.find(s => s.title === 'Cute')!
+    const { events } = buildPerformance(cute, settings)
+    const first = events.filter(e => e.kind === 'note' && e.track === 'chords' && e.time < 4 * 60 / settings.tempo)
+    expect(first.filter((e, i) => !i || e.time - first[i - 1].time > .05)).toHaveLength(3)
+  })
+})
+
 describe('long notes comping', () => {
   /** each chord struck once when it changes (or the band comes back in), held until the next change */
   const check = (song: Song, s: Partial<typeof DEFAULT_SETTINGS>, track = 'chords', startAt = 0, firstPass = 0) => {

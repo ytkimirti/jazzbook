@@ -567,11 +567,12 @@ const BANK_BOSSA = parseFigures('bo', CORPUS_BOSSA_RHYTHMS)
 // whole band (swingTop up to 170 bpm, straightening by swingSlope per bpm down to swingFast); upJit (seconds) is how far a comping
 // upbeat strays from it (at most a tenth of a beat); holdUp/holdDown are how often crisp comping (swing and waltz, normal and busy,
 // not slow) holds an upbeat or downbeat chord into the space after it, with no minimum length;
-// swingCalm tilts how busy swing comping is.
+// swingCalm tilts how busy swing comping is. Crisp comping keeps chords minGap beats apart, at most one a beat (headCap of
+// that in the head), at least minLen beats long, and plays chords under 0.6 beat shortSoft lighter (longer ones half that).
 export const RHYTHM_TUNING = {
   mismatch: 2.8, spread: 1.3, tilt: 0.11, auto: 0.10, energy: 2.2, head: 0.35, density: 3.0, sparse: 2.6, corpus: true,
   warm: 0.01, slowFrom: 126, land: 0.07, topCap: 77, pushStab: 0.91, ringGap: 4,
-  skip: 0.19, fillLong: 0.53, fillStab: 0.51, swingTop: 0.69, swingSlope: 0.0016, swingFast: 0.58, upJit: 0.035, holdUp: 0.35, holdDown: 0.5, swingCalm: 0.05,
+  skip: 0.19, fillLong: 0.53, fillStab: 0.51, swingTop: 0.69, swingSlope: 0.0016, swingFast: 0.58, upJit: 0.035, holdUp: 0.35, holdDown: 0.5, swingCalm: -0.05, minGap: 0.5, headCap: 0.75, minLen: 0.3, shortSoft: 0.07,
   replay: 0.59, repClass: 1.4, repVel: 0.117, repMix: 0.48, repAnchor: 0.74, repSkip: 0.32, drift: 0.021, driftAr: 0.55, repGoal: 4, repDensity: 0.9,
   velAr: 0.86, velStep: 0.051, velMicro: 0.018, velAcc: 0.15,
 }
@@ -830,7 +831,10 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
   const winBeats = mode === 'waltz' ? 6 : 8
   const eighthAt = (beat: number) => (straight ? beat + 0.5 : swing8(beat, tempo))
   const energy = m.energy ?? .55
-  const gap = Math.max(.22, .061 * tempo / 60)
+  // swing and waltz at normal and busy comping, above slow tempos: the recorded pianists hold fewer chords and shorter
+  // (Autumn Leaves at 172: median length about half a beat), but never stutter two chords within half a beat of each other
+  const crisp = (mode === 'swing' || mode === 'waltz') && !sustain && (m.density ?? 0) >= 0 && tempo >= RHYTHM_TUNING.slowFrom
+  const gap = Math.max(crisp ? RHYTHM_TUNING.minGap : .22, .061 * tempo / 60)
   const chords = m.chords.filter((c) => c.chord)
   const canAnticipate = !!m.next && !m.blockEnd && !m.chords.some((ch) => ch.beat > B - .51)
   const leadsIntoNext = (t: number) => canAnticipate && t > B - .51
@@ -923,6 +927,21 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
   }
 
   hits.sort((a, b) => a - b)
+  // a bar never crowds: at most one chord a beat (three in four through the head). A chord that restates the harmony of
+  // another hit goes first, the one closest to its neighbour; every change keeps at least one hit
+  const cap = crisp ? Math.max(1, Math.floor(B * (m.role === 'head' || m.role === 'intro' ? RHYTHM_TUNING.headCap : 1))) : Infinity
+  while (hits.length > cap) {
+    let drop = -1
+    let best = Infinity
+    for (let i = 0; i < hits.length; i++) {
+      const h = harmonyIndex(hits[i])
+      if (hits.filter((x) => harmonyIndex(x) === h).length < 2) continue
+      const g = Math.min(i > 0 ? hits[i] - hits[i - 1] : Infinity, i + 1 < hits.length ? hits[i + 1] - hits[i] : Infinity)
+      if (g < best) { best = g; drop = i }
+    }
+    if (drop < 0) break
+    hits.splice(drop, 1)
+  }
   compEmpty = hits.length ? 0 : compEmpty + 1
   if (!hits.length) prevWasPickup = false
   // Smooth 8-bar phrase arch: gentle contour in the warm comping zone instead of abrupt 4-bar register jumps
@@ -994,9 +1013,6 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     const following = hits[i + 1] ?? B + nextFigure
     const stabs = (mode === 'swing' || mode === 'waltz') && !sustain && (!push || rand() < RHYTHM_TUNING.pushStab) && (m.density ?? 0) >= 0
       && (written !== undefined || rand() < RHYTHM_TUNING.fillStab) && compFromCorpus && following - t < RHYTHM_TUNING.ringGap
-    // swing and waltz at normal and busy comping, above slow tempos: the recorded pianists hold fewer chords and shorter
-    // (Autumn Leaves at 172: median length about half a beat, mostly quarter to three-quarter beat "dits")
-    const crisp = (mode === 'swing' || mode === 'waltz') && !sustain && (m.density ?? 0) >= 0 && tempo >= RHYTHM_TUNING.slowFrom
     const warm = RHYTHM_TUNING.warm + (1 - RHYTHM_TUNING.warm) * Math.max(0, Math.min(1, (RHYTHM_TUNING.slowFrom - tempo) / 36))
     if (stabs && rand() >= warm) {
       // keep the pianist's own length
@@ -1018,9 +1034,11 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
       // Quick pickup into a landing chord ("dit-BAAAAH"): crisp articulation without feeling clipped
       length = Math.max(length, Math.min(avail, .24 + rand() * .16))
     }
+    // crisp comping: short chords still speak (about 0.3-0.45 beat), never a click
+    if (crisp) length = Math.max(length, RHYTHM_TUNING.minLen + rand() * .15)
     let d = Math.max(.09, Math.min(avail, length))
     // Trim tiny untracked barline spillovers (<= B + 0.06) cleanly before beat 1 so they never overlap a downbeat hit
-    if (d + time > B - pad && d + time <= B + .06 && B - pad - time >= .09) d = B - pad - time
+    if (d + time > B - pad && d + time <= B + .06 && B - pad - time >= (crisp ? RHYTHM_TUNING.minLen : .09)) d = B - pad - time
     const size = 2 + weightedIndex(COMP_SIZE) + Number(m.rich)
     const spread = pick(COMP_SPREAD) + (m.rich ? 3 : 0)
     const top = compTop + (rand() - .5) * 4
@@ -1064,7 +1082,8 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     const phraseArchVel = arch * .026
     const micro = (rand() - .5) * RHYTHM_TUNING.velMicro
     const v = Math.max(ph ? .2 : .08, Math.min(.95, velBase + (ph ? RHYTHM_TUNING.repVel * ph.z + RHYTHM_TUNING.repMix * compVel + compDrift : compVel + phraseArchVel + RHYTHM_TUNING.velAcc * (accentBoost + slotVel)) + micro - (notes.length > 4 ? .016 : 0)))
-    out.push({ t: time, d, notes, v, track: 'chords' })
+    // crisp comping is played lightly, short chords lightest; the held ones carry the weight
+    out.push({ t: time, d, notes, v: crisp ? Math.max(.12, v - RHYTHM_TUNING.shortSoft * (d < .6 ? 1 : .5)) : v, track: 'chords' })
   }
   const last = m.chords.at(-1)?.chord
   compHarmony = last ? keyOf(last) : ''

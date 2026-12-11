@@ -5,7 +5,7 @@ import { chordTones, keyRoot, noteName, pitchClass, transposeChord, useSharps, t
 import { compClass } from './voicing'
 import type { Song } from '../lib/ireal'
 import { clickDrum, playDrum, type ClickSound, type Drum } from './drums'
-import { firstTake, PLUCKS, sampleId, takes } from './acoustic'
+import { firstTake, sampleId, takes, variants } from './acoustic'
 import { KIT, kitFile } from './kit'
 import { ending, generate, primeHarmony, resetGenerators, styleFor, STYLES, swingRatio, type MeasureInput, type Role, type StyleDef, type Track } from './styles'
 import { swingPianist } from './swingPiano'
@@ -28,7 +28,7 @@ export interface PlaySettings {
   style: string // style id ('' = from song)
   barLength: 0.5 | 1 | 2
   rich: boolean
-  /** how often the piano plays in swing styles; long: each chord once, held to the next change */
+  /** how often the chords instrument plays; long: each chord once, held to the next change */
   comping: 'sparse' | 'normal' | 'busy' | 'long'
   /** in swing, the bass plays half notes through the head (band arrangement) and walks from the solos */
   twoFeel: boolean
@@ -258,7 +258,8 @@ export function buildPerformance(song: Song, s: PlaySettings, startAt = 0, first
       const instrument = inst(n.track)
       if (!instrument) continue
       // a chord is rolled gently from the bottom up (warmer spread on held ballad piano chords, guitar strums), and its top voice sings
-      const baseRoll = n.track === 'chords' ? ROLL[instrument] ?? 0 : 0
+      const fingerstyle = instrument === 'guitar' && (style.family === 'bossa' || style.family === 'samba')
+      const baseRoll = fingerstyle ? 0.002 : n.track === 'chords' ? ROLL[instrument] ?? 0 : 0
       const roll = n.roll ?? (n.track === 'chords' && instrument === 'piano' && spb >= 0.63 && n.d >= 0.75 ? 0.009 : baseRoll)
       const sorted = [...n.notes].sort((x, y) => x - y)
       const top = sorted.length > 2 ? sorted[sorted.length - 1] : -1
@@ -413,6 +414,7 @@ export function buildPerformance(song: Song, s: PlaySettings, startAt = 0, first
         aheadClasses,
         nextStop,
         chordsRange,
+        nylon: chInst === INSTRUMENTS.guitar,
         chords: effective,
         beats: m.beats,
         next,
@@ -714,34 +716,39 @@ function loadSample(ctx: BaseAudioContext, inst: string, base: number, id: strin
 // Only decode the pitches and dynamics in this chart. For open-ended loops the
 // next chorus can use new voicings or keys, so load the full instrument up front.
 type Note = { inst: string; midi: number; vel: number }
-async function loadNotes(ctx: BaseAudioContext, notes: Note[], continuous = false) {
+async function loadNotes(ctx: BaseAudioContext, notes: Note[], continuous = false, drums: Iterable<Drum> = [], onProgress?: (fraction: number) => void) {
   const jobs = new Map<string, { inst: string; base: number }>()
   const add = (inst: string, base: number, take: number) => jobs.set(sampleId(inst, base, take), { inst, base })
   if (continuous) {
     for (const inst of new Set(notes.map(n => n.inst))) {
       const d = INSTRUMENTS[inst]
       if (!d) continue
-      for (let m = d.lo; m <= d.hi; m += 3) for (const take of takes(inst)) add(inst, m, take)
+      for (let m = d.lo; m <= d.hi; m += 3) for (const take of takes(inst, m)) add(inst, m, take)
     }
   } else {
     for (const { inst, midi, vel } of notes) {
       if (!INSTRUMENTS[inst]) continue
       const { base } = samplePitch(inst, midi)
       const first = firstTake(inst, vel)
-      for (let i = 0; i < (inst === 'bass' ? PLUCKS : 1); i++) add(inst, base, first + i)
+      for (let i = 0; i < variants(inst, base, first); i++) add(inst, base, first + i)
     }
   }
+  const hits = kitJobs(ctx, drums)
+  const total = jobs.size + hits.length
+  let done = 0
+  const loaded = () => onProgress?.(++done / total)
   const queue = jobs.entries()
-  await Promise.all(Array.from({ length: Math.min(jobs.size, 8) }, async () => {
-    for (const [id, { inst, base }] of queue) await loadSample(ctx, inst, base, id)
-  }))
+  const workers = Array.from({ length: Math.min(jobs.size, 8) }, async () => {
+    for (const [id, { inst, base }] of queue) {
+      await loadSample(ctx, inst, base, id)
+      loaded()
+    }
+  })
+  await Promise.all([...workers, ...hits.map(hit => hit.then(loaded))])
 }
 
-function loadSounds(ctx: BaseAudioContext, p: Performance) {
-  return Promise.all([
-    loadNotes(ctx, p.events.filter(e => e.kind === 'note'), p.nextPass !== undefined),
-    loadKit(ctx, kitPieces(p)),
-  ])
+function loadSounds(ctx: BaseAudioContext, p: Performance, onProgress?: (fraction: number) => void) {
+  return loadNotes(ctx, p.events.filter(e => e.kind === 'note'), p.nextPass !== undefined, kitPieces(p), onProgress)
 }
 
 // ---- recorded drum kit ----
@@ -749,7 +756,7 @@ const kitCache = new Map<string, AudioBuffer>()
 const kitLoading = new Map<string, Promise<void>>()
 
 /** fetch and decode the recorded hits for these pieces (decoded buffers work in any context) */
-export function loadKit(ctx: BaseAudioContext, drums: Iterable<Drum>): Promise<void> {
+function kitJobs(ctx: BaseAudioContext, drums: Iterable<Drum>) {
   const jobs: Promise<void>[] = []
   for (const drum of drums) {
     const p = KIT[drum]
@@ -774,7 +781,7 @@ export function loadKit(ctx: BaseAudioContext, drums: Iterable<Drum>): Promise<v
       }),
     )
   }
-  return Promise.all(jobs).then(() => undefined)
+  return jobs
 }
 
 // loudness of each recorded piece next to the rest of the band (balanced against real jazz trio recordings)
@@ -824,9 +831,10 @@ function playSample(ctx: BaseAudioContext, out: AudioNode, inst: string, midi: n
   if (!d) return
   const { base, rate } = samplePitch(inst, midi)
   let take = firstTake(inst, vel)
-  if (inst === 'bass' && plucks) {
+  const count = variants(inst, base, take)
+  if (count > 1 && plucks) {
     const index = plucks.get(base) ?? 0
-    plucks.set(base, (index + 1) % PLUCKS)
+    plucks.set(base, (index + 1) % count)
     take += index
   }
   const buf = sampleCache.get(sampleId(inst, base, take))
@@ -872,7 +880,7 @@ function playSample(ctx: BaseAudioContext, out: AudioNode, inst: string, midi: n
   src.stop(end + release + 0.05)
 }
 
-const BRIGHTNESS: Record<string, number> = { epiano: 9000, vibes: 12000, guitar: 9000 }
+const BRIGHTNESS: Record<string, number> = { epiano: 9000, vibes: 12000 }
 
 /** a small warm room: short pre-delay, decorrelated stereo tail that loses its highs as it decays */
 function makeImpulse(ctx: BaseAudioContext, seconds = 1.45): AudioBuffer {
@@ -1009,6 +1017,7 @@ export class Player {
   vIdx = 0
   playing = false
   loading = false
+  loaded = 0
   listeners = new Set<PlayerListener>()
   errorListeners = new Set<(msg: string) => void>()
   last: Visual | null = null
@@ -1061,11 +1070,16 @@ export class Player {
     this.settings = s
     if (startAt === 0 && firstPass === 0) newKeySeed()
     const perf = buildPerformance(song, s, startAt, firstPass)
+    this.loaded = 0
     this.loading = true
     this.playing = true
     this.emit()
     try {
-      await loadSounds(ctx, perf)
+      await loadSounds(ctx, perf, fraction => {
+        if (token !== this.token || !this.loading || fraction - this.loaded < 0.04) return
+        this.loaded = fraction
+        this.emit()
+      })
     } catch {
       if (token !== this.token) return
       this.stop()

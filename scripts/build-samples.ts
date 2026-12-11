@@ -1,5 +1,6 @@
-// Builds the instrument and drum samples in public/samples (needs ffmpeg).
+// Builds the instrument and drum samples in public/samples (needs ffmpeg and unzip).
 //   piano:   Salamander Grand Piano by Alexander Holm (CC BY 3.0), original stereo recordings
+//   guitar:  Meta Nylon Guitar (CC0), original stereo WAVs
 //   bass:    Meatbass by Karoryfer Samples (CC0), pizzicato
 //   others:  MusyngKite soundfont (CC BY-SA 3.0), rendered by gleitz/midi-js-soundfonts
 //   kit:     Virtuosity Drums by Versilian Studios and Karoryfer Samples (CC0)
@@ -61,7 +62,7 @@ async function acoustic(inst: 'piano' | 'bass') {
   mkdirSync(`public/samples/${inst}`, { recursive: true })
   const lo = piano ? 36 : 24
   const notes = Array.from({ length: piano ? 17 : 13 }, (_, i) => lo + 3 * i)
-  await pool(notes.flatMap(m => takes(inst).map(take => ({ m, take }))), 6, async ({ m, take }) => {
+  await pool(notes.flatMap(m => takes(inst, m).map(take => ({ m, take }))), 6, async ({ m, take }) => {
     const out = `public/samples/${sampleId(inst, m, take)}.mp3`
     if (existsSync(out) && !force) return
     const name = piano ? `${SALAMANDER[m % 12]}${octave(m)}v${take}.flac`
@@ -81,12 +82,45 @@ async function acoustic(inst: 'piano' | 'bass') {
   console.log(inst, 'ok')
 }
 
+async function guitar() {
+  const dir = 'public/samples/guitar'
+  mkdirSync(dir, { recursive: true })
+  const notes = Array.from({ length: 13 }, (_, i) => 40 + i * 3)
+  const strings = ['LowE', 'A', 'D', 'G', 'B', 'HighE']
+  const pending = notes.flatMap(m => takes('guitar', m).map(take => ({
+    m, take, out: `public/samples/${sampleId('guitar', m, take)}.mp3`,
+  }))).filter(({ out }) => force || !existsSync(out))
+  if (!pending.length) return
+  const url = 'https://github.com/facebookincubator/Meta-open-sound/releases/download/meta-nylon-guitar-v1.0.0/meta-open-sound-meta-nylon-guitar-wav.zip'
+  const zip = `${CACHE}/nylon.zip`
+  if (!existsSync(zip)) {
+    const response = await fetch(url)
+    if (!response.ok) throw new Error(`${url} ${response.status}`)
+    await Bun.write(zip, response)
+  }
+  for (const { m, take, out } of pending) {
+    const string = [40, 45, 50, 55, 59, 64].findLastIndex(open => open <= m) - Number(take === 2)
+    const layer = take <= 2 ? '01Finger' : take === 3 ? '02Pick' : '03Pick'
+    const note = SALAMANDER[m % 12].replace('#', 's') + octave(m)
+    const file = `INSGuitarNylon_String${strings[string]}_Vel${layer}_${note}_01.wav`
+    const r = spawnSync('unzip', ['-oq', zip, file, '-d', CACHE])
+    if (r.status !== 0) throw new Error(`Cannot extract ${file}: ${r.stderr}`)
+    const wav = `${CACHE}/guitar-${m}-${take}.wav`
+    // The upper notes measured up to 28 cents flat. Correct the measured
+    // intonation, keeping small differences between the strings.
+    const cents = [3, -4, 0, 2, 4, 0, 5, 5, 12, 12, 22, 19, 22][(m - 40) / 3]
+      + (take === 2 && m === 67 ? 12 : 0)
+    const rate = Math.round(48000 * 2 ** (cents / 1200))
+    ffmpeg(['-i', `${CACHE}/${file}`, '-af', `asetrate=${rate},aresample=44100,silenceremove=start_periods=1:start_threshold=-60dB,atrim=0:5,afade=t=out:st=4:d=1`, '-c:a', 'pcm_f32le', wav])
+    ffmpeg(['-i', wav, '-af', `volume=${-25 - loudness(wav, 0.3)}dB`, '-ar', '44100', '-b:a', '192k', out])
+  }
+}
+
 // ---------- MusyngKite instruments ----------
 // the source notes last about 3.16 s; a very short fade at the end avoids a click;
 // gain (dB) keeps each instrument about as loud as the old samples, so mixes keep their balance
 const MUSYNG: Record<string, { gm: string; lo: number; hi: number; len: number; mono?: boolean; db: number }> = {
   epiano: { gm: 'electric_piano_1', lo: 36, hi: 84, len: 3.2, db: 4 },
-  guitar: { gm: 'acoustic_guitar_nylon', lo: 40, hi: 76, len: 3.2, db: 8.5 },
   ebass: { gm: 'electric_bass_finger', lo: 24, hi: 60, len: 3.2, mono: true, db: -4.5 },
   strings: { gm: 'string_ensemble_1', lo: 36, hi: 84, len: 3.2, db: -3 },
   vibes: { gm: 'vibraphone', lo: 48, hi: 84, len: 3.2, db: 4.5 },
@@ -159,5 +193,6 @@ async function kit() {
 const only = process.argv.slice(2).filter((a) => !a.startsWith('--'))
 if (!only.length || only.includes('piano')) await acoustic('piano')
 if (!only.length || only.includes('bass')) await acoustic('bass')
+if (!only.length || only.includes('guitar')) await guitar()
 if (!only.length || only.includes('musyng')) await musyng()
 if (!only.length || only.includes('kit')) await kit()

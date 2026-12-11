@@ -1,4 +1,5 @@
 // Accompaniment styles: turn a measure of chords into note and drum events.
+import { frettedNotes, GUITAR, jazzFretting } from '../lib/guitar'
 import { bassNote, chordTones, pitchClass, voiceChord, type Chord } from '../lib/chords'
 import { CORPUS_TUNING, compClass, compShapeOk, corpusVoice, swingVoice, voiceFor, type VoiceMode } from './voicing'
 import { CORPUS_PHRASES, CORPUS_PHRASES_FAST } from './compPhrases'
@@ -12,6 +13,7 @@ import {
 export type Track = 'chords' | 'pad' | 'bass' | 'drums'
 
 export interface NoteEvent {
+  anticipates?: Chord // bass brings the following harmony in early
   roll?: number // seconds between fingers on a piano chord
   t: number // beats from measure start
   d: number // beats
@@ -173,6 +175,7 @@ export interface MeasureInput {
   nextStop?: number
   /** playable MIDI [lo, hi] bounds of the selected chords instrument, so voicings never octave-fold on playback */
   chordsRange?: [number, number]
+  nylon?: boolean
 }
 
 /** intro: the band plays the last bars in; head: the tune (lighter comping); solo: choruses that build; out: the last head */
@@ -521,22 +524,35 @@ function walkingBass(m: MeasureInput, out: NoteEvent[], step = 1, tempo = 120, s
   }
 }
 
-/** r = root, 5 = fifth, o = octave, n = the next bar's root (a pushed note); a note just before a chord change plays that chord's root */
+// Resolve pitch and release from the same written span. Only a genuine
+// pickup may ring past a boundary, and never into a rest or a loop restart.
+function bassStroke(m: MeasureInput, out: NoteEvent[], t: number, length: number, which: 'r' | '5' | 'o' | 'n', velocity = .8) {
+  if (t >= m.beats) return
+  const i = m.chords.findLastIndex(ch => ch.beat <= t + 1e-6)
+  const current = m.chords[i]?.chord
+  if (!current) return
+  const next = m.chords[i + 1]
+  const target = next ? next.chord : m.blockEnd ? null : m.next
+  const remaining = (next?.beat ?? m.beats) - t
+  const starts = Math.abs(m.chords[i].beat - t) < 1e-6
+  const tumbao = which === 'n' && !next
+  const early = !starts && target && remaining <= (tumbao ? 1.01 : .51)
+  const chord = early ? target : current
+  const anticipates = keyOf(current) !== keyOf(chord) ? chord : undefined
+  const end = early && next ? m.chords[i + 2]?.beat ?? m.beats
+    : early && tumbao ? m.nextStop ?? Infinity : next?.beat ?? m.beats
+  const d = Math.min(length, end - t - .05)
+  if (d <= 0) return
+  const fifth = which === '5' && !starts && !early
+  const n = inRange(fifth ? fifthOf(chord) : root(chord)) + (which === 'o' ? 12 : 0)
+  lastBass = n
+  out.push({ t, d, notes: [n], v: hum(velocity), track: 'bass', anticipates })
+}
+
+/** r = root, 5 = fifth, o = octave, n = the next bar's root (a pushed note) */
 function rootFifthBass(m: MeasureInput, out: NoteEvent[], pattern: [number, 'r' | '5' | 'o' | 'n', number][]) {
   bassPlan = null
-  for (const [t, which, d] of pattern) {
-    if (t >= m.beats) continue
-    const push = which === 'n' && !!m.next && !!chordAt(m, t) && m.beats - t <= 1.01 && !m.chords.some((ch) => ch.beat > t - 0.01)
-    const c = push ? m.next : chordFor(m, t)
-    const change = m.chords.find((ch) => ch.beat > t + 0.52)?.beat ?? m.beats
-    if (!c) continue
-    const chordStarts = m.chords.some((ch) => ch.chord && ch.beat - t > -0.01 && ch.beat - t <= 0.51) || (m.beats - t <= 0.51 && !!m.next)
-    let n = which === '5' && !chordStarts ? fifthOf(c) : root(c)
-    if (which === 'o') n = root(c) + 12
-    n = inRange(n)
-    lastBass = n
-    out.push({ t, d: push ? d : Math.min(d, change - t - 0.05), notes: [n], v: hum(0.8), track: 'bass' })
-  }
+  for (const [t, which, d] of pattern) bassStroke(m, out, t, d, which)
 }
 
 // Voicing sizes and spreads from scripts/swing-reference.json, for chords the corpus lacks; rhythms come from compCorpus.ts
@@ -1128,6 +1144,81 @@ function comp(m: MeasureInput, out: NoteEvent[], hits: [number, number, number?]
   }
 }
 
+// Start from the same closed shapes as the chord diagrams. When the bass
+// supplies the root, leave the thumb out of the larger grips.
+function grooveVoice(m: MeasureInput, chord: Chord) {
+  const shape = m.nylon && !m.rich && jazzFretting(chord)
+  if (!shape) return richVoicing(chord, m.rich)
+  const grip = frettedNotes(shape, GUITAR)
+  if (grip.at(-1)! > 77) return richVoicing(chord, m.rich)
+  const thin = m.bass && grip.length >= 4 && grip[0] % 12 === bassNote(chord) % 12
+  prevVoicing = thin ? grip.slice(1) : grip
+  prevVoiced = keyOf(chord)
+  return prevVoicing
+}
+
+// A second bar answers the first by moving a hit, or leaving a rest (null).
+type Stroke = [at: number, length: number, accent: number, answerAt?: number | null]
+
+/** Fit the groove to the written changes. Keep the offbeats where possible, but
+ * give a short chord its own attack and never carry a stroke through a break. */
+function grooveComp(m: MeasureInput, out: NoteEvent[], tempo: number, pattern: Stroke[], extra?: Stroke, cycle = 4) {
+  if (m.long) return
+  const density = m.density ?? 0
+  // Draw the touch once per core stroke. Thinning or decorating the pattern
+  // must not change the random stream for the drummer and bass player.
+  const touch = pattern.map(([at, , v]) => at < m.beats && chordFor(m, at) ? hum(v) : v)
+  const hits: { t: number; d: number; v: number }[] = []
+  for (let offset = 0; offset < m.beats; offset += cycle) {
+    const answer = (m.barInPhrase + offset / cycle) % 2 === 1
+    // Leave the head open. A solo can pick up into every fourth bar.
+    const pickup = m.role === 'solo' && m.barInPhrase % 4 === 2 && density === 0
+    const strokes = extra && (density > 0 || pickup) && !m.sectionEnd && !m.final ? [...pattern, extra] : pattern
+    for (const [i, [at, d, accent, reply = at]] of strokes.entries()) {
+      const beat = answer ? reply : at
+      if (beat == null || offset + beat >= m.beats) continue
+      if (density < 0 && accent < .5) continue
+      if ((m.sectionEnd || m.final) && offset + beat >= m.beats - .75 && accent < .5) continue
+      hits.push({ t: offset + beat, d, v: touch[i] ?? accent })
+    }
+  }
+  hits.sort((a, b) => a.t - b.t)
+  let pushed: Chord | undefined
+  for (const ch of m.chords) {
+    const alreadyPlayed = pushed === ch.chord
+    pushed = undefined
+    if (!ch.chord || ch.beats <= 0) continue
+    const end = ch.beat + ch.beats
+    const phrase = hits.filter(h => h.t >= ch.beat && h.t < end)
+    // Keep a backbeat on 2 or 4, but don't wait longer than a beat to state a chord.
+    const minGap = Math.max(.26, .09 * tempo / 60)
+    while (phrase.length && end - phrase.at(-1)!.t < minGap) phrase.pop()
+    if (!phrase.length || phrase[0].t > ch.beat + 1) {
+      phrase.unshift({ t: ch.beat, d: Math.min(1.45, ch.beats), v: .49 })
+    }
+    // Tumbao can bring the next root in a full beat early. Release the old
+    // voicing there and follow it even if the chord player strikes later.
+    const early = out.find(n => n.anticipates && n.t >= ch.beat && n.t < end)
+    // With one change per beat the only offbeat can already belong to
+    // the next chord. State this one first unless it was just anticipated.
+    if (early && phrase[0].t >= early.t && !alreadyPlayed) {
+      phrase.unshift({ t: ch.beat, d: early.t - ch.beat, v: .46 })
+    }
+    const notes = grooveVoice(m, ch.chord)
+    for (const [i, hit] of phrase.entries()) {
+      const cut = early && early.t > hit.t ? early.t : end
+      const room = Math.min(phrase[i + 1]?.t ?? end, cut) - hit.t
+      // Don't squeeze a throwaway strum just before a change. At fast tempi
+      // even a damped chord needs time for all the fingers to sound.
+      if (i && room < minGap) continue
+      const d = Math.min(room * .91, Math.max(hit.d, .12 * tempo / 60))
+      const v = hit.v - (d * 60 / tempo < .15 ? .055 : 0)
+      if (early && hit.t >= early.t) pushed = early.anticipates
+      out.push({ t: hit.t, d, v, notes: pushed ? grooveVoice(m, pushed) : notes, track: 'chords' })
+    }
+  }
+}
+
 function padTrack(m: MeasureInput, out: NoteEvent[]) {
   for (const ch of m.chords) {
     if (!ch.chord) continue
@@ -1198,6 +1289,7 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number, ph
     drums.push({ t, drum, v: hum(v) })
   }
   const s8 = (b: number) => swing8(b, tempo)
+  const groove = (pattern: Stroke[], extra?: Stroke, cycle?: number) => grooveComp(m, notes, tempo, pattern, extra, cycle)
   const brushes = !!style.brushes
   const e = m.energy ?? 0.55
   voiceMode = style.group === 'Jazz' || ['bossa', 'samba', 'latin', 'bolero', 'soul', 'funk', 'even8'].includes(style.family) ? 'jazz' : 'pop'
@@ -1304,12 +1396,25 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number, ph
     case 'ballad':
     case 'popBallad': {
       rootFifthBass(m, notes, [[0, 'r', 1.9], [2, '5', 1.9]])
-      // arpeggiated / sustained
+      // Let the chord ring. Answer only on longer harmonies, with a quiet
+      // inner voice or two in the octave above, leaving the cadence clear.
       if (!m.long) for (const ch of m.chords) {
         if (!ch.chord) continue
         const v = richVoicing(ch.chord, m.rich)
         out(notes, ch.beat, ch.beats - 0.05, v, 0.45)
-        if (ch.beats >= 2) for (let k = 0; k < Math.min(v.length, ch.beats * 2 - 1); k++) out(notes, ch.beat + 0.5 + k * 0.5, 0.45, [v[(k + 1) % v.length] + 12], 0.3)
+        if (ch.beats < 2) continue
+        const tones = v.map(n => n + 12).filter(n => n <= Math.min(76, m.chordsRange?.[1] ?? 76) && !v.includes(n))
+        const busy = (m.density ?? 0) > 0
+        const reply = m.barInPhrase % 2 === 1
+        const start = style.id === 'Pop-Slow Rock' ? 1 : reply ? 1.5 : 2
+        for (let k = 0; k < Math.min(v.length, ch.beats * 2 - 1); k++) {
+          const velocity = hum(.31 - k * .02)
+          if (!tones.length || (m.density ?? 0) < 0 || m.sectionEnd || m.final) continue
+          if (!busy && (k > 0 || (!reply && style.family === 'ballad'))) continue
+          const t = busy ? 1 + .5 * k : start
+          if (t + .5 > ch.beats || k >= Math.min(3, tones.length)) continue
+          notes.push({ t: ch.beat + t, d: Math.min(busy ? .48 : .95, ch.beats - t - .08), notes: [tones[reply ? tones.length - 1 - k : k]], v: velocity, track: 'chords' })
+        }
       }
       if (style.family === 'ballad') {
         for (let b = 0; b < B; b++) {
@@ -1331,7 +1436,12 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number, ph
     case 'bossa': {
       rootFifthBass(m, notes, [[0, 'r', 1.45], [1.5, '5', 0.45], [2, '5', 1.45], [3.5, 'r', 0.45]])
       const odd = m.barInPhrase % 2 === 1
-      if (RHYTHM_TUNING.corpus && BANK_BOSSA.figs.length) swingComp(m, notes, tempo, 'bossa')
+      // Fingerstyle batida: light syncopation against the two bass pulses.
+      // Let the answer breathe on the head and displace it in the solos.
+      if (m.nylon) {
+        const lift = m.role === 'solo' && m.barInPhrase % 4 >= 2
+        groove([[0, 1.18, .52, lift ? .5 : 1], [1.5, .76, .46, lift ? 2 : 2.5], [3, .81, .5, null]], [.5, .38, .36, 3.5])
+      } else if (RHYTHM_TUNING.corpus && BANK_BOSSA.figs.length) swingComp(m, notes, tempo, 'bossa')
       else comp(m, notes, odd ? [[1, 0.45], [2.5, 0.9]] : [[0, 0.9], [1.5, 0.45], [3, 0.45]], 'chords')
       for (let k = 0; k < B * 2; k++) D(k / 2, 'shaker', k % 2 ? 0.28 : 0.48)
       for (const t of odd ? [1, 2.5] : [0, 1.5, 3]) D(t, 'rim', 0.52)
@@ -1343,7 +1453,7 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number, ph
     }
     case 'samba': {
       rootFifthBass(m, notes, [[0, 'r', 0.7], [1.5, '5', 0.4], [2, '5', 0.7], [3.5, 'r', 0.4]])
-      comp(m, notes, m.barInPhrase % 2 ? [[0.5, 0.2], [1.25, 0.2], [2, 0.2], [2.75, 0.3]] : [[0, 0.2], [0.75, 0.2], [1.5, 0.2], [2.5, 0.2], [3.25, 0.3]])
+      groove([[0, .56, .53, .5], [.75, .41, .4, 1.25], [1.5, .71, .51, 2], [2.5, .39, .44, 2.75], [3.25, .48, .42, null]], [2, .37, .36, 3.5])
       for (let k = 0; k < B * 4; k++) D(k / 4, 'shaker', k % 4 === 0 ? 0.7 : 0.4)
       D(0, 'kick', 0.5)
       D(1, 'kick', 0.8)
@@ -1356,8 +1466,15 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number, ph
       // tumbao bass: and of 2, and 4
       const bt: [number, 'r' | '5' | 'n', number][] = [[1.5, '5', 1.45], [3, 'n', 1.4]]
       rootFifthBass(m, notes, bt)
-      if (m.barInPhrase % 2 === 0) comp(m, notes, [[0, 0.3], [1, 0.3], [1.5, 0.3], [2.5, 0.3], [3.5, 0.3]])
-      else comp(m, notes, [[0.5, 0.3], [1.5, 0.3], [2.5, 0.3], [3, 0.3], [3.5, 0.3]])
+      // A montuno follows the two sides of the clave. Cha-cha leaves more
+      // air on beat one, Latin jazz lets the syncopated chords ring longer.
+      if (style.id === 'Latin-Cuba: Cha Cha Cha') {
+        groove([[0, .8, .51, .5], [1, .4, .44, null], [1.5, .61, .52], [2.5, .41, .43, 2], [3.5, .36, .51, 3]], [3, .32, .39, 3.5])
+      } else if (style.group === 'Jazz') {
+        groove([[0, 1.2, .53, .5], [1, .36, .42, null], [1.5, .82, .5], [2.5, .75, .43, 3], [3.5, .4, .4, null]], [2, .36, .41])
+      } else {
+        groove([[0, .65, .51, .5], [1, .36, .42, 3], [1.5, .66, .53], [2.5, .4, .44], [3.5, .38, .51]], [2, .31, .39])
+      }
       const twoSide = m.barInPhrase % 2 === 0
       for (const t of twoSide ? [1, 2] : [0, 1.5, 3]) D(t, 'clave', 0.7)
       for (let b = 0; b < B; b++) D(b, 'cowbell', b % 2 === 0 ? 0.6 : 0.4)
@@ -1372,7 +1489,7 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number, ph
     }
     case 'bolero': {
       rootFifthBass(m, notes, [[0, 'r', 1.4], [1.5, '5', 0.45], [2, '5', 1.9]])
-      comp(m, notes, [[0, 0.45, 0.5], [0.5, 0.45, 0.4], [1.5, 0.45, 0.45], [2, 0.45, 0.4], [3, 0.45, 0.4]])
+      groove([[0, 1.35, .51], [.5, .61, .39, null], [1.5, .4, .43], [2, .85, .5, 2.5], [3, .84, .43, 3.5]], [2.5, .38, .39, 1])
       for (let k = 0; k < B * 2; k++) D(k / 2, 'shaker', 0.35)
       for (const t of [0, 0.5, 0.75, 1, 1.5, 2, 2.5, 3, 3.5]) D(t, 'bongo', t % 1 === 0 ? 0.5 : 0.3)
       D(0, 'kick', 0.4)
@@ -1394,21 +1511,23 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number, ph
         D(1.5, 'rim', 0.5)
         D(4.5, 'rim', 0.5)
       }
-      comp(m, notes, [[0, 1.4], [2.5, 0.4], [4, 1]])
+      if (style.group === 'Jazz') groove([[0, 1.25, .51, .5], [2.5, .8, .47, 2], [4, 1.25, .5, 4.5]], [1.5, .56, .42, 3.5], 6)
+      else groove([[0, 1.4, .53], [2.5, .43, .43, 1.5], [4, 1.4, .52, 4.5]], [3, .84, .46], 6)
       break
     }
     case 'even8':
     case 'rock': {
       if (style.family === 'rock') {
-        for (let k = 0; k < B * 2; k++) {
-          const t = k / 2
-          const c = chordFor(m, t)
-          if (c) notes.push({ t, d: 0.45, notes: [inRange(root(c))], v: hum(k % 2 ? 0.6 : 0.75), track: 'bass' })
-        }
-        comp(m, notes, [[0, 0.9], [1, 0.4], [1.5, 0.9], [2.5, 0.45], [3, 0.9]])
+        for (let k = 0; k < B * 2; k++) bassStroke(m, notes, k / 2, .45, 'r', k % 2 ? .6 : .75)
+        groove([[0, 1.3, .56], [1, .38, .43, null], [1.5, .86, .51, 2], [2.5, .38, .41, null], [3, .8, .49]], [.5, .36, .41, 1.5])
       } else {
         rootFifthBass(m, notes, [[0, 'r', 1.4], [1.5, 'r', 0.45], [2, '5', 1.4], [3.5, '5', 0.45]])
-        comp(m, notes, pick([[[0, 1.4], [1.5, 0.9], [3, 0.9]], [[0, 0.9], [2.5, 1.2]], [[0.5, 1], [2, 1.5]]]))
+        const smooth = style.group === 'Pop'
+        groove(pick<Stroke[]>([
+          [[0, 1.35, .51, .5], [1.5, .88, .45, 2], [3, .83, .42, null]],
+          [[0, smooth ? 2.3 : 1.63, .5], [2.5, 1.2, .46, 2]],
+          [[.5, smooth ? 1.4 : .85, .5, 0], [2, 1.47, .47, 2.5]],
+        ]), [1, .4, .4])
       }
       // a hotter chorus opens the hi-hat on the "and" of 4, or moves to the ride
       const ride = e > 0.8 && m.section === 'B'
@@ -1429,7 +1548,10 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number, ph
         ? [[0, 'r', 0.4], [0.75, 'r', 0.2], [1.5, 'o', 0.2], [2, 'r', 0.4], [2.75, '5', 0.2], [3.5, 'o', 0.2]]
         : [[0, 'r', 0.9], [1.5, 'r', 0.4], [2, '5', 0.9], [3.5, 'r', 0.4]]
       rootFifthBass(m, notes, pat)
-      comp(m, notes, funk ? [[0.5, 0.2], [1.25, 0.2], [2.5, 0.2], [3.25, 0.2]] : [[0, 1.4], [1.5, 0.4], [2.5, 1.2]])
+      if (funk && style.group === 'Jazz') groove([[.5, .55, .51, .75], [1.25, .31, .41, null], [2.5, .62, .53, 2], [3.25, .39, .44, 3.5]], [1.75, .32, .39, 1.5])
+      else if (funk) groove([[.5, .38, .51], [1.25, .27, .41, 1.75], [2.5, .45, .54, 2.25], [3.25, .32, .43, null]], [2, .32, .39, 3.5])
+      else if (style.id === 'Pop-RnB') groove([[0, 1.65, .52, .5], [1.5, .48, .43, null], [2.5, 1.25, .49, 2]], [3.5, .4, .39])
+      else groove([[0, 1.36, .51], [1.5, .58, .44, 1], [2.5, 1.21, .5, 2]], [3.5, .4, .41])
       for (let k = 0; k < B * (funk ? 4 : 2); k++) D(k / (funk ? 4 : 2), 'hat', k % 2 ? 0.3 : 0.55)
       D(0, 'kick', 0.85)
       D(funk ? 0.75 : 2.5, 'kick', 0.6)
@@ -1443,12 +1565,8 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number, ph
       break
     }
     case 'disco': {
-      for (let k = 0; k < B * 2; k++) {
-        const t = k / 2
-        const c = chordFor(m, t)
-        if (c) notes.push({ t, d: 0.4, notes: [inRange(root(c)) + (k % 2 ? 12 : 0)], v: hum(0.7), track: 'bass' })
-      }
-      comp(m, notes, [[0.5, 0.3], [1.5, 0.3], [2.5, 0.3], [3.5, 0.3]])
+      for (let k = 0; k < B * 2; k++) bassStroke(m, notes, k / 2, .4, k % 2 ? 'o' : 'r', .7)
+      groove([[.5, .43, .52], [1.5, .34, .45], [2.5, .43, .51], [3.5, .36, .46, null]], [3, .27, .4])
       for (let b = 0; b < B; b++) {
         D(b, 'kick', 0.85)
         D(b + 0.5, 'hatOpen', 0.5)
@@ -1467,7 +1585,8 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number, ph
         notes.push({ t: b, d: 0.6, notes: [r + line[(b * 2) % 8]], v: hum(0.75), track: 'bass' })
         notes.push({ t: s8(b), d: 0.3, notes: [r + line[(b * 2 + 1) % 8]], v: hum(0.6), track: 'bass' })
       }
-      comp(m, notes, [[s8(0), 0.3], [1, 0.3], [s8(2), 0.3], [3, 0.3]])
+      const backbeat = style.group === 'Jazz' ? .86 : .48
+      groove([[s8(0), .31, .41, 0], [1, backbeat, .52], [s8(2), .31, .41, null], [3, backbeat, .52]], [s8(1), .32, .4])
       for (let b = 0; b < B; b++) {
         D(b, 'hat', 0.6)
         D(s8(b), 'hat', 0.4)
@@ -1480,7 +1599,7 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number, ph
     }
     case 'reggae': {
       rootFifthBass(m, notes, [[0, 'r', 0.9], [1.5, 'r', 0.4], [2.5, '5', 0.9]])
-      comp(m, notes, [[1, 0.3], [3, 0.3]])
+      groove([[1, .32, .51], [3, .38, .47]], [1.5, .27, .4, 3.5])
       for (let k = 0; k < B * 2; k++) D(k / 2, 'hat', 0.35)
       D(2, 'kick', 0.8)
       D(2, 'rim', 0.7)
@@ -1488,7 +1607,8 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number, ph
     }
     case 'country': {
       rootFifthBass(m, notes, [[0, 'r', 0.9], [2, '5', 0.9]])
-      comp(m, notes, [[1, 0.4], [3, 0.4]])
+      if (style.id === 'Pop-Bluegrass') groove([[1, .38, .55], [3, .34, .49]], [2.5, .27, .4, .5])
+      else groove([[1, .79, .53], [3, .71, .48]], [3.5, .36, .41, 1.5])
       for (let k = 0; k < B * 2; k++) D(k / 2, k % 2 ? 'brushTap' : 'snare', k % 2 ? 0.4 : 0.25)
       D(0, 'kick', 0.7)
       D(2, 'kick', 0.7)
@@ -1498,7 +1618,8 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number, ph
     }
     case 'gypsy': {
       rootFifthBass(m, notes, [[0, 'r', 0.9], [2, '5', 0.9]])
-      for (let b = 0; b < B; b++) comp(m, notes, [[b, b % 2 ? 0.15 : 0.35, b % 2 ? 0.7 : 0.5]])
+      // La pompe alternates a longer downstroke and a clipped backbeat.
+      groove([[0, .58, .46], [1, .31, .56], [2, .54, .44], [3, .32, .54]], [1.5, .22, .37, 3.5])
       break
     }
     case 'tango': {
@@ -1506,7 +1627,7 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number, ph
         const c = chordAt(m, b)
         if (c) notes.push({ t: b, d: 0.4, notes: [inRange(b % 2 ? fifthOf(c) : root(c))], v: hum(b === 0 ? 0.85 : 0.65), track: 'bass' })
       }
-      comp(m, notes, [[0, 0.4, 0.7], [1, 0.3], [2, 0.3], [3, 0.3]])
+      groove([[0, .71, .59], [1, .42, .44, 1.5], [2, .54, .52, null], [3, .63, .49]], [2.5, .32, .41, 2])
       break
     }
   }

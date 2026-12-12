@@ -1416,7 +1416,7 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number, ph
         const v = richVoicing(ch.chord, m.rich)
         // Keep the sustained chord on the change. Its soft upper voice
         // can answer with the melody instead of always playing halfway in.
-        const accent = m.cue == null ? -1 : cueBeat(m.cue, style.family === 'ballad' ? swingRatio(tempo) : .5) - ch.beat
+        const accent = m.cue == null ? -1 : cueBeat(m.cue, .5) - ch.beat
         out(notes, ch.beat, ch.beats - 0.05, v, accent === 0 ? .50 : .45)
         if (ch.beats < 2) continue
         const tones = v.map(n => n + 12).filter(n => n <= Math.min(76, m.chordsRange?.[1] ?? 76) && !v.includes(n))
@@ -1427,9 +1427,10 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number, ph
           const velocity = hum(.31 - k * .02)
           if (!tones.length || (m.density ?? 0) < 0 || m.sectionEnd || m.final) continue
           if (!busy && (k > 0 || (!reply && style.family === 'ballad'))) continue
-          const follow = accent >= 1 && accent + .5 <= ch.beats && Math.abs(start - accent) <= 1
-          const t = busy ? 1 + .5 * k : follow ? accent : start
-          if (t + .5 > ch.beats || k >= Math.min(3, tones.length)) continue
+          const original = busy ? 1 + .5 * k : start
+          if (original + .5 > ch.beats || k >= Math.min(3, tones.length)) continue
+          const follow = !busy && accent >= 1 && accent + .5 <= ch.beats && Math.abs(start - accent) <= 1
+          const t = follow ? accent : original
           notes.push({ t: ch.beat + t, d: Math.min(busy ? .48 : .95, ch.beats - t - .08), notes: [tones[reply ? tones.length - 1 - k : k]], v: t === accent ? velocity * 1.12 : velocity, track: 'chords' })
         }
       }

@@ -152,3 +152,13 @@ test('one-beat disco changes follow each bass pickup without doubling every atta
     expect(stroke.notes.some(n => n % 12 === bass.notes[0] % 12)).toBe(true)
   }
 })
+
+test('straight ballad accents stay even and cannot create an extra reply on a short chord', () => {
+  const strokes = (id: string, m: MeasureInput) => {
+    resetGenerators()
+    const style = STYLES.find(s => s.id === id)!
+    return generate(style, m, 60).notes.filter(n => n.track === 'chords').map(n => n.t)
+  }
+  expect(strokes('Jazz-Ballad Even', { ...bar(4, 1), cue: 3 })).toEqual([0, 1.5])
+  expect(strokes('Pop-Ballad', { ...bar(2), cue: 2 })).toEqual([0])
+})

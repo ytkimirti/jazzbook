@@ -63,8 +63,9 @@ function harmony(bars: Bar[]) {
 
 function align(chart: Bar[], form: number[], source: Bar[]) {
   const a = harmony(chart), b = harmony(source)
-  const byKey = Array.from({ length: 12 }, () => new Map<number, { bar: number; weight: number }>())
-  // Eight-bar windows realign after an intro, repeated A or second ending.
+  // Pick one transposition and one bar offset for the whole form. A later
+  // section with similar chords must not supply isolated hits in an earlier one.
+  const alignments = new Map<string, Map<number, { bar: number; weight: number }>>()
   // Require 12 of 16 roots to agree, with both halves matching on each cue.
   const shifts = new Uint8Array(12)
   for (let i = 0; i <= form.length - 8; i++) {
@@ -85,9 +86,14 @@ function align(chart: Bar[], form: number[], source: Bar[]) {
       }
       if (shift < 0) continue
       const weight = shifts[shift] - .01 * Math.abs(i - j)
-      const map = byKey[shift]
+      const id = `${shift}:${j - i}`
+      const map = alignments.get(id) ?? new Map<number, { bar: number; weight: number }>()
+      alignments.set(id, map)
       for (const [k, m] of window.entries()) {
-        if (chart[m][0] !== source[j + k][0] || (map.get(m)?.weight ?? 0) >= weight) continue
+        const prev = map.get(m)
+        // A written repeat shares one cue: keep its first matched pass.
+        if (prev && (prev.bar !== j + k || prev.weight >= weight)) continue
+        if (chart[m][0] !== source[j + k][0]) continue
         if (a[m].every((x, h) => {
           const y = b[j + k][h]
           return x !== null && y !== null && (y + shift) % 12 === x
@@ -97,7 +103,7 @@ function align(chart: Bar[], form: number[], source: Bar[]) {
   }
   let best = new Map<number, number>()
   let quality = 0
-  for (const map of byKey) {
+  for (const map of alignments.values()) {
     const value = [...map.values()].reduce((n, x) => n + x.weight, 0)
     if (value > quality) {
       quality = value
@@ -110,19 +116,30 @@ function align(chart: Bar[], form: number[], source: Bar[]) {
 // A sustained offbeat, a marked accent or an entrance after silence is
 // worth catching. Passing eighths, triplets and ties aren't new cues.
 function cues(chart: Bar[], score: Score, matches: Map<number, number>) {
+  // A continuation is not silence before the first new attack in a bar.
+  let held = 0
+  const heldUntil = score.bars.map(([beats, , notes]) => {
+    const start = held
+    for (const [t, duration] of notes) held = Math.max(held, t + duration)
+    held = beats ? Math.max(0, held - beats) : 0
+    return start
+  })
   const options = []
   for (const [m, j] of matches) {
     const [beats, , notes] = score.bars[j]
-    let end = 0
+    let end = heldUntil[j]
     for (const [i, [t, duration, marked]] of notes.entries()) {
-      const rest = t - end
+      const rest = Math.max(0, t - end)
       end = t + duration
       const slot = Math.round(t * 2)
       if (slot < 0 || slot >= beats * 2 || Math.abs(slot / 2 - t) > .02) continue
+      // A new phrase can also enter after a long hold without a rest,
+      // as on beat two of the second bar of Autumn Leaves.
+      const entrance = i === 0 && heldUntil[j] >= 1 && duration >= 1
       const sync = slot % 2 && duration >= 1
       const release = (notes[i + 1]?.[0] ?? beats) - end >= .5 && i > 0
-      if (!marked && !sync && !release && rest < .5 && duration < 2) continue
-      const priority = (marked ? 4 : 0) + (sync ? 3 : 0) + (release ? 1 : 0) + Math.min(rest, 1) + Math.min(duration, 2) / 2
+      if (!marked && !sync && !release && !entrance && rest < .5 && duration < 2) continue
+      const priority = (marked ? 4 : 0) + (sync ? 3 : 0) + (release || entrance ? 1 : 0) + Math.min(rest, 1) + Math.min(duration, 2) / 2
       options.push({ m, slot, priority })
     }
   }

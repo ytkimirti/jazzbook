@@ -3,6 +3,7 @@ import { buildMeasures, parseMusic, resolvedChords } from '../lib/chart'
 import { bassNote, type Chord } from '../lib/chords'
 import type { Song } from '../lib/ireal'
 import { buildPerformance, DEFAULT_SETTINGS, makeLoop } from './engine'
+import { melodyCues } from './melody'
 import { styleFor, type MeasureInput } from './styles'
 import { swingPianist } from './swingPiano'
 import { chordNotes, compChordNotes, corpusVoice, pianoVoices, voiceFor } from './voicing'
@@ -799,6 +800,19 @@ describe('melody-aware comping', () => {
   const leaves = songs.find(s => s.title === 'Autumn Leaves')!
   const settings = { ...DEFAULT_SETTINGS, countIn: 'off' as const, tempo: 120, repeats: 1 }
   const unmarked = { ...leaves, id: 'my-copy' }
+
+  test('tied notes belong to their first bar, not a later section with similar chords', () => {
+    const cues = (title: string) => melodyCues(songs.find(s => s.title === title)!)
+    const mood = cues('Mood Indigo')
+    expect(mood.has(1)).toBe(false)
+    expect(mood.has(5)).toBe(false)
+    expect(mood.get(17)).toBe(3)
+    const topsy = cues('Topsy')
+    expect(topsy.get(1)).toBe(7)
+    expect(topsy.has(2)).toBe(false)
+    expect(topsy.has(7)).toBe(false)
+    expect(cues('Witchcraft').get(1)).toBe(3)
+  })
 
   test('the pickup is not a full bar: catch the next entrance on beat two of bar two', () => {
     for (const transpose of [-5, 0, 4]) {

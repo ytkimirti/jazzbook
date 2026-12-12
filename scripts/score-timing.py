@@ -9,6 +9,7 @@ import zipfile
 def timing(part):
     beats, divisions, root = 4, 1, None
     bars = []
+    tied = None
     for measure in part.findall('measure'):
         divisions = int(measure.findtext('attributes/divisions', divisions))
         meter = measure.find('attributes/time')
@@ -30,12 +31,21 @@ def timing(part):
                     root = None
                 changes.append([t + float(item.findtext('offset', '0')) / divisions, root])
             elif item.tag == 'note' and item.find('chord') is None and dur:
-                if (item.find('pitch') is not None and item.findtext('voice', '1') == '1'
-                        and item.find("tie[@type='stop']") is None
-                        and item.find("notations/tied[@type='stop']") is None):
-                    accent = any(item.find('notations/articulations/' + a) is not None
-                                 for a in ('accent', 'strong-accent', 'staccato'))
-                    onsets.append([t, dur, accent])
+                if item.findtext('voice', '1') == '1':
+                    ties = {e.get('type') for e in item.findall('tie') + item.findall('notations/tied')}
+                    if item.find('pitch') is None:
+                        tied = None
+                    elif 'stop' in ties or 'continue' in ties:
+                        # Extend the original attack, even across whole bars of ties.
+                        if tied is not None:
+                            tied[1] += dur
+                    else:
+                        accent = any(item.find('notations/articulations/' + a) is not None
+                                     for a in ('accent', 'strong-accent', 'staccato'))
+                        tied = [t, dur, accent]
+                        onsets.append(tied)
+                    if not ties.intersection(('start', 'continue')):
+                        tied = None
                 t += dur
         # A partial measure is not a full bar. Do not shift its pickup to beat one.
         bars.append([beats if abs(t - beats) < .02 else 0, changes, onsets])

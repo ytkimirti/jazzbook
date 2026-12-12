@@ -804,7 +804,7 @@ describe('melody-aware comping', () => {
     for (const transpose of [-5, 0, 4]) {
       const p = buildPerformance(leaves, { ...settings, transpose })
       const start = p.visuals.find(v => v.measure === 1 && v.beat === 0)!.time
-      expect(p.events.some(e => e.track === 'chords' && Math.abs(e.time - start - .5) < .05)).toBe(true)
+      expect(p.events.some(e => e.kind === 'note' && e.track === 'chords' && Math.abs(e.time - start - .5) < .05)).toBe(true)
     }
   })
 
@@ -813,7 +813,7 @@ describe('melody-aware comping', () => {
     const firstBar = (song: Song) => {
       const p = buildPerformance(song, settings)
       const t = p.visuals[0].time
-      return p.events.filter(e => e.track === 'chords' && e.time < t + 2).map(e => e.time - t)
+      return p.events.filter(e => e.kind === 'note' && e.track === 'chords' && e.time < t + 2).map(e => e.time - t)
     }
     const before = firstBar({ ...tune, id: 'my-copy' }), after = firstBar(tune)
     expect(after.length).toBe(before.length)
@@ -826,11 +826,11 @@ describe('melody-aware comping', () => {
     const a = play(leaves), b = play(unmarked)
     const start = a.visuals.find(v => v.chorus === 1)!.time
     const end = a.visuals.find(v => v.chorus === 2)!.time
-    const chords = (p: typeof a, from: number, to: number) => p.events.filter(e => e.track === 'chords' && e.time >= from && e.time < to)
+    const chords = (p: typeof a, from: number, to: number) => p.events.filter(e => e.kind === 'note' && e.track === 'chords' && e.time >= from && e.time < to)
     expect(chords(a, 0, start)).not.toEqual(chords(b, 0, start))
     expect(chords(a, start, end)).toEqual(chords(b, start, end))
     expect(chords(a, end, Infinity)).not.toEqual(chords(b, end, Infinity))
-    expect(a.events.filter(e => e.track !== 'chords')).toEqual(b.events.filter(e => e.track !== 'chords'))
+    expect(a.events.filter(e => e.kind !== 'note' || e.track !== 'chords')).toEqual(b.events.filter(e => e.kind !== 'note' || e.track !== 'chords'))
   })
 
   test('unchanged performance for other forms, loops, long notes and arrangement off', () => {

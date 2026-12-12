@@ -484,6 +484,26 @@ export function pianoVoices(c: Chord, next: Chord | null, range: [number, number
       voices.push({ notes: row.shape.map(n => base + n), weight: .29 * row.prior + (!bass && !rooted ? 4 : 0) })
     }
   }
+  // Extended symbols can leave only one recorded hand position in the
+  // middle register. Turn it over without losing any of the written tones:
+  // tuck the top voice inside, or bring an inner voice up to sing.
+  if (new Set(voices.map(v => v.notes.at(-1)! % 12)).size < 3) {
+    const slash = c.bass ? (pitchClass(c.bass) - root + 12) % 12 : null
+    for (const { notes, weight } of voices.slice()) {
+      for (let i = 1; i < notes.length; i++) {
+        const moved = notes[i] + (i === notes.length - 1 ? -12 : 12)
+        if (moved <= notes[0] || moved > Math.min(76, range?.[1] ?? 76)) continue
+        if (i < notes.length - 1 && moved <= notes.at(-1)!) continue
+        const turn = notes.slice()
+        turn[i] = moved
+        turn.sort((a, b) => a - b)
+        if (turn[0] < 53 && turn[1] - turn[0] < 4) continue
+        if (voices.some(v => v.notes.length === turn.length && turn.every((n, j) => n === v.notes[j]))) continue
+        if (!compShapeOk(c.quality, turn.map(n => n - root), slash)) continue
+        voices.push({ notes: turn, weight: weight + .5 })
+      }
+    }
+  }
   if (!voices.length) voices.push({ notes: swingVoice(c, null, rich ? 5 : 4, 67, 13, false, () => .5, range), weight: 0 })
   return voices
 }

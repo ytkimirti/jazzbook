@@ -3,6 +3,8 @@ import { buildMeasures, parseMusic, resolvedChords } from '../lib/chart'
 import { bassNote, type Chord } from '../lib/chords'
 import type { Song } from '../lib/ireal'
 import { buildPerformance, DEFAULT_SETTINGS, makeLoop } from './engine'
+import { styleFor, type MeasureInput } from './styles'
+import { swingPianist } from './swingPiano'
 import { chordNotes, compChordNotes, corpusVoice, voiceFor } from './voicing'
 
 const lib = (await Bun.file(new URL('../../public/data/library.json', import.meta.url)).json()) as {
@@ -298,6 +300,47 @@ describe('band arrangement', () => {
 describe('swing piano phrases', () => {
   const song = songs.find(s => s.title === 'Autumn Leaves')!
   const settings = { ...DEFAULT_SETTINGS, countIn: 'off' as const, tempo: 172, repeats: 3 }
+
+  test('the melody moves over a static minor eleventh without losing the harmony', () => {
+    const tune = songs.find(s => s.title === 'So What')!
+    for (const transpose of [0, 3, -5]) {
+      const { events } = buildPerformance(tune, { ...settings, style: 'Jazz-Medium Swing', transpose })
+      const hits: number[][] = []
+      let last = -1
+      for (const e of events) {
+        if (e.kind !== 'note' || e.track !== 'chords' || e.time >= 8 * 4 * 60 / settings.tempo) continue
+        if (e.time - last > .05) hits.push([])
+        hits.at(-1)!.push(e.midi - transpose)
+        last = e.time
+      }
+      const melody = hits.map(notes => Math.max(...notes))
+      expect(new Set(melody).size).toBeGreaterThanOrEqual(3)
+      for (const notes of hits) {
+        // Dm11: F, C, E and G stay audible, even as the top changes.
+        expect(pcs(notes)).toEqual(expect.arrayContaining([5, 0, 4, 7]))
+      }
+    }
+  })
+
+  test('a split swing bar can answer the bass on the offbeat without adding a stroke', () => {
+    const style = styleFor('Jazz-Medium Swing', '')
+    const bar: MeasureInput = {
+      chords: [{ beat: 0, beats: 2, chord: ch('D-7') }, { beat: 2, beats: 2, chord: ch('G7') }],
+      beats: 4, next: ch('C^7'), barInPhrase: 0, first: true, lastOfChorus: false,
+      rich: false, density: 0, bass: true, pad: false, role: 'head',
+    }
+    // The opening figure calls for the & of three.
+    const play = (m: MeasureInput) => swingPianist(style, () => .1)([m], 120, 2 / 3)
+    const hits = play(bar)
+    expect(hits).toHaveLength(3)
+    expect(hits[0].t).toBeLessThan(.05)
+    expect(hits[2].t).toBeCloseTo(2 + 2 / 3, 1)
+    expect(hits[2].d).toBeGreaterThan(.7)
+    expect(hits[2].t + hits[2].d).toBeLessThan(4)
+    expect(pcs(hits[2].notes)).toEqual(expect.arrayContaining([11, 5]))
+    expect(play({ ...bar, bass: false })[2].t).toBeCloseTo(2, 1)
+    expect(play({ ...bar, sectionEnd: true })[2].t).toBeCloseTo(2, 1)
+  })
 
   test('the head leaves space through the turnaround and gives pickups a lighter touch', () => {
     const perf = buildPerformance(song, settings)

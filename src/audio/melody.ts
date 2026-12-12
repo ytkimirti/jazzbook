@@ -14,7 +14,7 @@ export const cueBeat = (slot: number, swing: number) => Math.floor(slot / 2) + (
 
 // Catch a phrase entrance or accent by moving an existing stroke, never
 // adding one. Keep the written harmony, pickups, and room for the next hit.
-export function catchMelody(m: MeasureInput, times: number[], swing: number) {
+export function catchMelody(m: MeasureInput, times: number[], swing: number, minGap = 0) {
   if (m.cue == null) return
   const beat = cueBeat(m.cue, swing)
   const ch = m.chords.find(c => beat >= c.beat && beat < c.beat + c.beats)
@@ -22,7 +22,7 @@ export function catchMelody(m: MeasureInput, times: number[], swing: number) {
   const end = Math.min(m.beats, ch.beat + ch.beats)
   // Straight grooves can end with an eighth on the & of four. A swung
   // eighth is much shorter, so keep more room there and at cadences.
-  const gap = swing === .5 && !m.sectionEnd && !m.final ? .5 : .6
+  const gap = Math.max(minGap, swing === .5 && !m.sectionEnd && !m.final ? .5 : .6)
   let index = -1
   let distance = 1.05
   for (const [i, t] of times.entries()) {

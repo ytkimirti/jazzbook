@@ -1212,7 +1212,7 @@ function grooveComp(m: MeasureInput, out: NoteEvent[], tempo: number, pattern: S
     // Fit the cue before measuring note lengths. Never retime a pushed
     // change: the bass has already moved to the following harmony.
     if (m.cue != null && !early && !alreadyPlayed) {
-      const cue = catchMelody(m, phrase.map(h => h.t), swing)
+      const cue = catchMelody(m, phrase.map(h => h.t), swing, minGap)
       if (cue && (cue.index > 0 || cue.beat <= ch.beat + 1)) {
         phrase[cue.index].t = cue.beat
         phrase[cue.index].v *= 1.12

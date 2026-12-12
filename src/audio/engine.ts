@@ -161,7 +161,6 @@ export function buildPerformance(song: Song, s: PlaySettings, startAt = 0, first
   // ---- the arrangement: what the band does in each chorus ----
   const total = forever ? Infinity : Math.max(1, s.repeats)
   const arrange = s.arrange && !s.loop
-  const accents = arrange && s.barLength === 1 && s.comping !== 'long' ? melodyCues(song) : null
   const chorusFirst = new Map<number, number>()
   const chorusLen = new Map<number, number>()
   order.forEach((o, i) => {
@@ -287,7 +286,10 @@ export function buildPerformance(song: Song, s: PlaySettings, startAt = 0, first
   const playPhrase = swingPianist(style, () => (pianoSeed = pianoSeed * 48271 % 2147483647) / 2147483647)
   // Use one pianist throughout a tune. In mixed meter the existing player
   // carries its pickups and held notes across the meter changes.
-  const keys = inst('chords') || style.chords
+  const player = inst('chords')
+  const keys = player || style.chords
+  const accents = arrange && s.barLength === 1 && s.comping !== 'long' && ['piano', 'epiano', 'guitar'].includes(player)
+    ? melodyCues(song) : null
   const waltz = style.family === 'waltz'
   const phrasePiano = (keys === 'piano' || (style.family === 'bossa' && keys === 'epiano'))
     && measures.every(m => waltz ? m.beats === 3 && m.time === '34' : m.beats === 4 && m.time === '44')

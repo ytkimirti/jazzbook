@@ -61,64 +61,46 @@ function harmony(bars: Bar[]) {
   })
 }
 
-function align(chart: Bar[], form: number[], source: Bar[]) {
+// Start at the first full bar. Never search for a better offset later in
+// the tune: a return often has the same chords but a different melody.
+function align(chart: Bar[], played: number[], source: Bar[]) {
+  const start = source.findIndex(([beats, roots]) => beats >= chart[0][0] && roots.some(([, root]) => root))
   const a = harmony(chart), b = harmony(source)
-  // Pick one transposition and one bar offset for the whole form. A later
-  // section with similar chords must not supply isolated hits in an earlier one.
-  const alignments = new Map<string, Map<number, { bar: number; weight: number }>>()
-  const passes = new Map<number, number>()
-  for (const m of form) passes.set(m, (passes.get(m) ?? 0) + 1)
-  // Require 12 of 16 roots to agree, with both halves matching on each cue.
-  const shifts = new Uint8Array(12)
-  for (let i = 0; i <= form.length - 8; i++) {
-    const window = form.slice(i, i + 8)
-    if (new Set(window.flatMap(m => a[m]).filter(x => x !== null)).size < 3) continue
-    for (let j = 0; j <= source.length - 8; j++) {
-      shifts.fill(0)
-      let shift = -1
-      for (let k = 0; k < 8; k++) {
-        const m = window[k]
-        if (chart[m][0] !== source[j + k][0]) continue
-        for (let h = 0; h < 2; h++) {
-          const x = a[m][h], y = b[j + k][h]
-          if (x === null || y === null) continue
-          const diff = (x - y + 12) % 12
-          if (++shifts[diff] === 12) shift = diff
-        }
-      }
-      if (shift < 0) continue
-      const weight = shifts[shift] - .01 * Math.abs(i - j)
-      const id = `${shift}:${j - i}`
-      const map = alignments.get(id) ?? new Map<number, { bar: number; weight: number }>()
-      alignments.set(id, map)
-      for (const [k, m] of window.entries()) {
-        // Match playback positions separately until we know every pass agrees.
-        if ((map.get(i + k)?.weight ?? 0) >= weight) continue
-        if (chart[m][0] !== source[j + k][0]) continue
-        if (a[m].every((x, h) => {
-          const y = b[j + k][h]
-          return x !== null && y !== null && (y + shift) % 12 === x
-        })) map.set(i + k, { bar: j + k, weight })
-      }
+  const written = chart.map((_, i) => i)
+  const forms = played.every((m, i) => m === i) && played.length === written.length ? [played] : [played, written]
+  // Compare harmony, not score length. On a tie prefer the expanded form:
+  // an unconfirmed return must not inherit the first pass’s cue.
+  let best = 0
+  let matches = new Map<number, number[]>()
+  if (start < 0) return matches
+  for (const form of forms) for (let shift = 0; shift < 12; shift++) {
+    const agreement = form.map((m, i) => {
+      const j = i + start
+      if (chart[m][0] !== source[j]?.[0]) return 0
+      return a[m].filter((x, h) => {
+        const y = b[j][h]
+        return x !== null && y !== null && (y + shift) % 12 === x
+      }).length
+    })
+    // Require a diverse eight-bar context with at least 12 of 16 roots
+    // agreeing, and both halves of the accented bar matching exactly.
+    const confirmed = new Set<number>()
+    for (let i = 0; i <= form.length - 8; i++) {
+      if (agreement.slice(i, i + 8).reduce((n, x) => n + x, 0) < 12) continue
+      if (new Set(form.slice(i, i + 8).flatMap(m => a[m]).filter(x => x !== null)).size < 3) continue
+      for (let k = i; k < i + 8; k++) if (agreement[k] === 2) confirmed.add(k + start)
     }
-  }
-  let best = new Map<number, number[]>()
-  let quality = 0
-  for (const map of alignments.values()) {
-    const value = [...map.values()].reduce((n, x) => n + x.weight, 0)
-    if (value > quality) {
-      quality = value
-      best = new Map()
-      for (const [pos, v] of map) {
-        const m = form[pos]
-        const bars = best.get(m) ?? []
-        bars.push(v.bar)
-        best.set(m, bars)
-      }
-      for (const [m, bars] of best) if (bars.length !== passes.get(m)) best.delete(m)
+    if (confirmed.size <= best) continue
+    best = confirmed.size
+    matches = new Map()
+    for (const [i, m] of form.entries()) {
+      const bars = matches.get(m) ?? []
+      bars.push(i + start)
+      matches.set(m, bars)
     }
+    for (const [m, bars] of matches) if (!bars.every(j => confirmed.has(j))) matches.delete(m)
   }
-  return { matches: best, quality }
+  return matches
 }
 
 // A sustained offbeat, a marked accent or an entrance after silence is
@@ -179,19 +161,15 @@ for (const [title, , , , , music, , , , id] of library.songs) {
   const ms = buildMeasures(parseMusic(music))
   const chart: Bar[] = ms.map(m => [['24', '34', '44', '54'].includes(m.time) ? m.beats : -1,
     resolvedChords(ms, m.index).map(c => [c.beat, c.chord?.root ?? null]), []])
-  const written = ms.map(m => m.index)
   const played = expandForm(ms, { first: true, last: true })
   let best = 0
   for (const score of candidates) {
-    // Do not fall back to the first pass of a through-written score when
-    // later passes disagree. A compressed score has just one set of bars.
-    const form = Math.abs(score.bars.length - played.length) < Math.abs(score.bars.length - written.length) ? played : written
-    const { matches, quality } = align(chart, form, score.bars)
-    if (matches.size < Math.max(6, chart.length * .35) || quality <= best) continue
+    const matches = align(chart, played, score.bars)
+    if (matches.size < Math.max(6, chart.length * .35) || matches.size <= best) continue
     const hits = cues(chart, score, matches)
     if (hits.length < 2) continue
     output[id + ':' + fnv(music)] = hits
-    best = quality
+    best = matches.size
   }
 }
 await Bun.write('src/data/melodyHits.json', JSON.stringify(output).replaceAll('],', '],\n') + '\n')

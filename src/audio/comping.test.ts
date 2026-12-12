@@ -820,6 +820,21 @@ describe('melody-aware comping', () => {
     expect(melodyCues(tune).has(10)).toBe(false)
   })
 
+  test('a shorter arrangement cannot supply later hits for a silent first pass', () => {
+    const tune = songs.find(s => s.title === 'The Way You Look Tonight')!
+    const cues = melodyCues(tune)
+    expect(cues.has(13) || cues.has(14)).toBe(false)
+  })
+
+  test('only piano and guitar follow the melody', () => {
+    const tune = songs.find(s => s.title === 'Con Alma')!
+    for (const chords of ['organ', 'strings', 'vibes']) {
+      const opts = { ...settings, tempo: 110, instruments: { ...settings.instruments, chords } }
+      const play = (song: Song) => buildPerformance(song, opts).events
+      expect(play(tune)).toEqual(play({ ...tune, id: 'my-copy' }))
+    }
+  })
+
   test('Con Alma follows the 12/8 shaker on the dotted beat', () => {
     const tune = songs.find(s => s.title === 'Con Alma')!
     const p = buildPerformance(tune, { ...settings, tempo: 110, repeats: 3 })
@@ -848,15 +863,17 @@ describe('melody-aware comping', () => {
 
   test('Blue Bossa catches the straight & of four without a new strum', () => {
     const tune = songs.find(s => s.title === 'Blue Bossa')!
-    const firstBar = (song: Song) => {
-      const p = buildPerformance(song, settings)
+    const firstBar = (song: Song, tempo = 120) => {
+      const p = buildPerformance(song, { ...settings, tempo })
       const t = p.visuals[0].time
-      return p.events.filter(e => e.kind === 'note' && e.track === 'chords' && e.time < t + 2).map(e => e.time - t)
+      return p.events.filter(e => e.kind === 'note' && e.track === 'chords' && e.time < t + 4 * 60 / tempo).map(e => e.time - t)
     }
     const before = firstBar({ ...tune, id: 'my-copy' }), after = firstBar(tune)
     expect(after.length).toBe(before.length)
     expect(before.some(t => Math.abs(t - 1.75) < .04)).toBe(false)
     expect(after.some(t => Math.abs(t - 1.75) < .04)).toBe(true)
+    // At 334 BPM the last eighth is too short for the fingers to sound.
+    expect(firstBar(tune, 334)).toEqual(firstBar({ ...tune, id: 'my-copy' }, 334))
   })
 
   test('the head follows the melody, but not the rhythm section or the solo chorus', () => {

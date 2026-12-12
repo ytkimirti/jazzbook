@@ -1,3 +1,4 @@
+import { catchMelody } from './melody'
 import type { Chord } from '../lib/chords'
 import type { MeasureInput, NoteEvent, StyleDef } from './styles'
 import { pianoVoices } from './voicing'
@@ -79,7 +80,7 @@ function figures(style: StyleDef, m: MeasureInput, tempo: number) {
   return m.role === 'solo' ? SOLO : HEAD
 }
 
-type Stroke = { at: number; stop: number; chord: Chord; bar: number }
+type Stroke = { accent?: boolean; at: number; stop: number; chord: Chord; bar: number }
 const sameChord = (a: Chord, b: Chord) => a.root === b.root && a.quality === b.quality && a.bass === b.bass
 const top = (notes: number[]) => notes[notes.length - 1]
 
@@ -204,6 +205,19 @@ function rhythm(bars: MeasureInput[], figure: number[][], swing: number, swingFe
       for (const t of times) play(t)
     }
   }
+  // Match by chord span, not just clock time: never move a pickup
+  // belonging to the next harmony into the current chord.
+  for (const [bar, m] of bars.entries()) {
+    if (m.cue == null) continue
+    const start = bar * m.beats
+    const cue = catchMelody(m, hits.map(h => h.at - start), swing)
+    if (!cue) continue
+    const hit = hits[cue.index]
+    const ch = m.chords.find(c => c.beat <= cue.beat && c.beat + c.beats > cue.beat)
+    if (hit.bar !== bar || hit.chord !== ch?.chord) continue
+    hit.at = start + cue.beat
+    hit.accent = true
+  }
   return hits
 }
 
@@ -268,7 +282,7 @@ export function swingPianist(style: StyleDef, random: () => number) {
       const lift = echo ? -.036 : waltz && at % 3 === 0 ? .022 : 0
       const touch = .35 + lift + shade + .052 * arc + accent
         + (answer ? .01 : 0) - Math.max(0, .92 - d) * .15 - .012 * (line[i].length - 4)
-      return { t, d, v: Math.max(.12, touch * (.84 + .32 * energy)), notes: line[i], track: 'chords',
+      return { t, d, v: Math.max(.12, touch * (.84 + .32 * energy) * (hits[i].accent ? 1.12 : 1)), notes: line[i], track: 'chords',
         roll: .001 + random() * (ballad && d > 1 ? .008 : !bossa && d > 1 ? .005 : .002) }
     })
   }

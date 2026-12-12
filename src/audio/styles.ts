@@ -1,3 +1,4 @@
+import { catchMelody, cueBeat } from './melody'
 // Accompaniment styles: turn a measure of chords into note and drum events.
 import { frettedNotes, GUITAR, jazzFretting } from '../lib/guitar'
 import { bassNote, chordTones, pitchClass, voiceChord, type Chord } from '../lib/chords'
@@ -149,6 +150,7 @@ export interface MeasureInput {
   beats: number
   next: Chord | null // first chord of next measure
   afterNext?: Chord | null // chord following `next`, for resolving pushed dominants
+  cue?: number // melody accent in straight eighth-note slots
   barInPhrase: number // 0-based index within the chorus (for 2-bar patterns)
   first: boolean // first measure of a section / chorus
   lastOfChorus: boolean
@@ -1124,8 +1126,11 @@ function swingComp(m: MeasureInput, out: NoteEvent[], tempo: number, mode: CompM
     const velBase = mode === 'ballad' ? .37 : mode === 'bossa' ? .42 : .42
     const phraseArchVel = arch * .026
     const micro = (rand() - .5) * RHYTHM_TUNING.velMicro
-    const v = Math.max(ph ? .2 : .08, Math.min(.95, velBase + (ph ? RHYTHM_TUNING.repVel * ph.z + RHYTHM_TUNING.repMix * compVel + compDrift : compVel + phraseArchVel + RHYTHM_TUNING.velAcc * (accentBoost + slotVel)) + micro - (notes.length > 4 ? .016 : 0)))
-    // crisp comping is played lightly, short chords lightest; the held ones carry the weight
+    let v = Math.max(ph ? .2 : .08, Math.min(.95, velBase + (ph ? RHYTHM_TUNING.repVel * ph.z + RHYTHM_TUNING.repMix * compVel + compDrift : compVel + phraseArchVel + RHYTHM_TUNING.velAcc * (accentBoost + slotVel)) + micro - (notes.length > 4 ? .016 : 0)))
+    // With a pre-recorded rhythm, lean on a coincident stroke rather than
+    // moving a pickup that may already belong to the following bar.
+    if (!push && m.cue != null && Math.abs(t - cueBeat(m.cue, straight ? .5 : swingRatio(tempo))) < .1) v *= 1.12
+    // Crisp comping is played lightly, short chords lightest; the held ones carry the weight.
     out.push({ t: time, d, notes, v: crisp ? Math.max(.12, v - RHYTHM_TUNING.shortSoft * (d < .6 ? 1 : .5)) : v, track: 'chords' })
   }
   const last = m.chords.at(-1)?.chord
@@ -1162,7 +1167,7 @@ type Stroke = [at: number, length: number, accent: number, answerAt?: number | n
 
 /** Fit the groove to the written changes. Keep the offbeats where possible, but
  * give a short chord its own attack and never carry a stroke through a break. */
-function grooveComp(m: MeasureInput, out: NoteEvent[], tempo: number, pattern: Stroke[], extra?: Stroke, cycle = 4) {
+function grooveComp(m: MeasureInput, out: NoteEvent[], tempo: number, pattern: Stroke[], swing: number, extra?: Stroke, cycle = 4) {
   if (m.long) return
   const density = m.density ?? 0
   // Draw the touch once per core stroke. Thinning or decorating the pattern
@@ -1203,6 +1208,15 @@ function grooveComp(m: MeasureInput, out: NoteEvent[], tempo: number, pattern: S
     // the next chord. State this one first unless it was just anticipated.
     if (early && phrase[0].t >= early.t && !alreadyPlayed) {
       phrase.unshift({ t: ch.beat, d: early.t - ch.beat, v: .46 })
+    }
+    // Fit the cue before measuring note lengths. Never retime a pushed
+    // change: the bass has already moved to the following harmony.
+    if (m.cue != null && !early && !alreadyPlayed) {
+      const cue = catchMelody(m, phrase.map(h => h.t), swing)
+      if (cue && (cue.index > 0 || cue.beat <= ch.beat + 1)) {
+        phrase[cue.index].t = cue.beat
+        phrase[cue.index].v *= 1.12
+      }
     }
     const notes = grooveVoice(m, ch.chord)
     for (const [i, hit] of phrase.entries()) {
@@ -1289,7 +1303,7 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number, ph
     drums.push({ t, drum, v: hum(v) })
   }
   const s8 = (b: number) => swing8(b, tempo)
-  const groove = (pattern: Stroke[], extra?: Stroke, cycle?: number) => grooveComp(m, notes, tempo, pattern, extra, cycle)
+  const groove = (pattern: Stroke[], extra?: Stroke, cycle?: number) => grooveComp(m, notes, tempo, pattern, SWUNG.has(style.family) ? swingRatio(tempo) : .5, extra, cycle)
   const brushes = !!style.brushes
   const e = m.energy ?? 0.55
   voiceMode = style.group === 'Jazz' || ['bossa', 'samba', 'latin', 'bolero', 'soul', 'funk', 'even8'].includes(style.family) ? 'jazz' : 'pop'
@@ -1400,7 +1414,10 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number, ph
       if (!m.long) for (const ch of m.chords) {
         if (!ch.chord) continue
         const v = richVoicing(ch.chord, m.rich)
-        out(notes, ch.beat, ch.beats - 0.05, v, 0.45)
+        // Keep the sustained chord on the change. Its soft upper voice
+        // can answer with the melody instead of always playing halfway in.
+        const accent = m.cue == null ? -1 : cueBeat(m.cue, style.family === 'ballad' ? swingRatio(tempo) : .5) - ch.beat
+        out(notes, ch.beat, ch.beats - 0.05, v, accent === 0 ? .50 : .45)
         if (ch.beats < 2) continue
         const tones = v.map(n => n + 12).filter(n => n <= Math.min(76, m.chordsRange?.[1] ?? 76) && !v.includes(n))
         const busy = (m.density ?? 0) > 0
@@ -1410,9 +1427,10 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number, ph
           const velocity = hum(.31 - k * .02)
           if (!tones.length || (m.density ?? 0) < 0 || m.sectionEnd || m.final) continue
           if (!busy && (k > 0 || (!reply && style.family === 'ballad'))) continue
-          const t = busy ? 1 + .5 * k : start
+          const follow = accent >= 1 && accent + .5 <= ch.beats && Math.abs(start - accent) <= 1
+          const t = busy ? 1 + .5 * k : follow ? accent : start
           if (t + .5 > ch.beats || k >= Math.min(3, tones.length)) continue
-          notes.push({ t: ch.beat + t, d: Math.min(busy ? .48 : .95, ch.beats - t - .08), notes: [tones[reply ? tones.length - 1 - k : k]], v: velocity, track: 'chords' })
+          notes.push({ t: ch.beat + t, d: Math.min(busy ? .48 : .95, ch.beats - t - .08), notes: [tones[reply ? tones.length - 1 - k : k]], v: t === accent ? velocity * 1.12 : velocity, track: 'chords' })
         }
       }
       if (style.family === 'ballad') {

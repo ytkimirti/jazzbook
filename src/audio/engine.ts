@@ -2,6 +2,7 @@
 // schedules it with a look-ahead scheduler on the Web Audio clock.
 import { buildMeasures, expandForm, parseMusic, playOrder, resolvedChords, type Measure } from '../lib/chart'
 import { chordTones, keyRoot, noteName, pitchClass, transposeChord, useSharps, transposeKey, type Chord } from '../lib/chords'
+import { melodyCues } from './melody'
 import { compClass } from './voicing'
 import type { Song } from '../lib/ireal'
 import { clickDrum, playDrum, type ClickSound, type Drum } from './drums'
@@ -160,6 +161,7 @@ export function buildPerformance(song: Song, s: PlaySettings, startAt = 0, first
   // ---- the arrangement: what the band does in each chorus ----
   const total = forever ? Infinity : Math.max(1, s.repeats)
   const arrange = s.arrange && !s.loop
+  const accents = arrange && s.barLength === 1 && s.comping !== 'long' ? melodyCues(song) : null
   const chorusFirst = new Map<number, number>()
   const chorusLen = new Map<number, number>()
   order.forEach((o, i) => {
@@ -426,6 +428,7 @@ export function buildPerformance(song: Song, s: PlaySettings, startAt = 0, first
         next,
         afterNext,
         barInPhrase: pos,
+        cue: !slot.intro && (role === 'head' || role === 'out' || total === 1) ? accents?.get(mi) : undefined,
         first: phrased ? !!m.section || i === 0 || group(slots[i - 1]) !== group(slot) : k === startAt && firstPass === 0,
         lastOfChorus: phrased && newGroup,
         rich: s.rich,

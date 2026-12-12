@@ -2,6 +2,7 @@
 // built-in playlists. Used by scripts/build-data.ts and checked by the tests.
 import { EXERCISE_COMPOSER, EXERCISES } from '../data/exercises'
 import { CURATED, type Entry } from '../data/playlists'
+import { fnv } from './fnv'
 import { serializeMusic } from './chart'
 import { textToCells } from './textchart'
 
@@ -23,15 +24,6 @@ export interface Library {
   v: number
   songs: Row[]
   playlists: LibraryPlaylist[]
-}
-
-function fnv(s: string): string {
-  let h = 0x811c9dc5
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i)
-    h = Math.imul(h, 0x01000193) >>> 0
-  }
-  return h.toString(36)
 }
 
 /** stable id from title + composer, so saved favorites and edits survive library rebuilds */

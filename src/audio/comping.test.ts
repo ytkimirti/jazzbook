@@ -794,3 +794,51 @@ describe('voicings from the recorded pianist', () => {
     }
   })
 })
+
+describe('melody-aware comping', () => {
+  const leaves = songs.find(s => s.title === 'Autumn Leaves')!
+  const settings = { ...DEFAULT_SETTINGS, countIn: 'off' as const, tempo: 120, repeats: 1 }
+  const unmarked = { ...leaves, id: 'my-copy' }
+
+  test('the pickup is not a full bar: catch the next entrance on beat two of bar two', () => {
+    for (const transpose of [-5, 0, 4]) {
+      const p = buildPerformance(leaves, { ...settings, transpose })
+      const start = p.visuals.find(v => v.measure === 1 && v.beat === 0)!.time
+      expect(p.events.some(e => e.track === 'chords' && Math.abs(e.time - start - .5) < .05)).toBe(true)
+    }
+  })
+
+  test('Blue Bossa catches the straight & of four without a new strum', () => {
+    const tune = songs.find(s => s.title === 'Blue Bossa')!
+    const firstBar = (song: Song) => {
+      const p = buildPerformance(song, settings)
+      const t = p.visuals[0].time
+      return p.events.filter(e => e.track === 'chords' && e.time < t + 2).map(e => e.time - t)
+    }
+    const before = firstBar({ ...tune, id: 'my-copy' }), after = firstBar(tune)
+    expect(after.length).toBe(before.length)
+    expect(before.some(t => Math.abs(t - 1.75) < .04)).toBe(false)
+    expect(after.some(t => Math.abs(t - 1.75) < .04)).toBe(true)
+  })
+
+  test('the head follows the melody, but not the rhythm section or the solo chorus', () => {
+    const play = (song: Song) => buildPerformance(song, { ...settings, repeats: 3 })
+    const a = play(leaves), b = play(unmarked)
+    const start = a.visuals.find(v => v.chorus === 1)!.time
+    const end = a.visuals.find(v => v.chorus === 2)!.time
+    const chords = (p: typeof a, from: number, to: number) => p.events.filter(e => e.track === 'chords' && e.time >= from && e.time < to)
+    expect(chords(a, 0, start)).not.toEqual(chords(b, 0, start))
+    expect(chords(a, start, end)).toEqual(chords(b, start, end))
+    expect(chords(a, end, Infinity)).not.toEqual(chords(b, end, Infinity))
+    expect(a.events.filter(e => e.track !== 'chords')).toEqual(b.events.filter(e => e.track !== 'chords'))
+  })
+
+  test('unchanged performance for other forms, loops, long notes and arrangement off', () => {
+    for (const opts of [{ loop: [0, 7] as [number, number] }, { comping: 'long' as const }, { arrange: false }, { barLength: 2 as const }]) {
+      const s = { ...settings, ...opts }
+      expect(buildPerformance(leaves, s).events).toEqual(buildPerformance(unmarked, s).events)
+    }
+    const edited = { ...leaves, music: songs.find(s => s.title === 'Satin Doll')!.music }
+    expect(buildPerformance(edited, settings).events).toEqual(buildPerformance({ ...edited, id: 'my-copy' }, settings).events)
+  })
+})

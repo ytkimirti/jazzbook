@@ -5,7 +5,7 @@ import type { Song } from '../lib/ireal'
 import { buildPerformance, DEFAULT_SETTINGS, makeLoop } from './engine'
 import { styleFor, type MeasureInput } from './styles'
 import { swingPianist } from './swingPiano'
-import { chordNotes, compChordNotes, corpusVoice, voiceFor } from './voicing'
+import { chordNotes, compChordNotes, corpusVoice, pianoVoices, voiceFor } from './voicing'
 
 const lib = (await Bun.file(new URL('../../public/data/library.json', import.meta.url)).json()) as {
   songs: [string, string, string, string, number, string, string, number, number, string][]
@@ -300,6 +300,13 @@ describe('band arrangement', () => {
 describe('swing piano phrases', () => {
   const song = songs.find(s => s.title === 'Autumn Leaves')!
   const settings = { ...DEFAULT_SETTINGS, countIn: 'off' as const, tempo: 172, repeats: 3 }
+
+  test('with bass off, moving a higher note inside still leaves the low shell open', () => {
+    const voices = pianoVoices(ch('Bsus'), null, [36, 84], false, true)
+    const low = voices.filter(v => v.notes[0] === 47)
+    expect(low.length).toBeGreaterThan(0)
+    for (const { notes } of low) expect(notes[1] - notes[0]).toBeGreaterThanOrEqual(6)
+  })
 
   test('the melody moves over a static minor eleventh without losing the harmony', () => {
     const tune = songs.find(s => s.title === 'So What')!

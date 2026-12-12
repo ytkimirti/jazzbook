@@ -408,6 +408,10 @@ export function compShapeOk(q: string, shape: number[], bass: number | null = nu
     && (!anyOf.length || anyOf.some((x) => pcs.has(x)))
 }
 
+function minimumBottomNote(gap: number, bassOk: boolean) {
+  return gap >= 7 && bassOk ? 40 : gap >= 6 && bassOk ? 45 : gap >= 4 ? 48 : 53
+}
+
 const corpusCache = new Map<string, CorpusRow[]>()
 /** the corpus shapes that fit this chord symbol (chordNotes), with a cost for how rarely he played each */
 function corpusShapes(c: Chord, next: Chord | null): CorpusRow[] {
@@ -441,7 +445,7 @@ function corpusShapes(c: Chord, next: Chord | null): CorpusRow[] {
     // acoustic low-interval limits: close clusters stay above F3, 3rds/4ths above C3, tritones above A2,
     // wide open shells down to E2 only when the bottom note is a chord tone (and matches the slash bass when written)
     const bassOk = stablePcs.has(loPc) && (bass === null || loPc === bass)
-    const minLo = gap0 >= 7 && bassOk ? 40 : gap0 >= 6 && bassOk ? 45 : gap0 >= 4 ? 48 : 53
+    const minLo = minimumBottomNote(gap0, bassOk)
     const pcs = new Set(shape.map((x) => x % 12))
     const pcs3 = t.third !== null ? shape.filter((x) => x % 12 === t.third) : []
     const pcs7 = t.seventh !== null ? shape.filter((x) => x % 12 === t.seventh) : []
@@ -497,7 +501,8 @@ export function pianoVoices(c: Chord, next: Chord | null, range: [number, number
         const turn = notes.slice()
         turn[i] = moved
         turn.sort((a, b) => a - b)
-        if (turn[0] < 53 && turn[1] - turn[0] < 4) continue
+        // The bottom note already qualified for this register and never moves.
+        if (turn[0] < minimumBottomNote(turn[1] - turn[0], true)) continue
         if (voices.some(v => v.notes.length === turn.length && turn.every((n, j) => n === v.notes[j]))) continue
         if (!compShapeOk(c.quality, turn.map(n => n - root), slash)) continue
         voices.push({ notes: turn, weight: weight + .5 })

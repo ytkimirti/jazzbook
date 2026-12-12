@@ -1303,7 +1303,7 @@ export function generate(style: StyleDef, input: MeasureInput, tempo: number, ph
     drums.push({ t, drum, v: hum(v) })
   }
   const s8 = (b: number) => swing8(b, tempo)
-  const groove = (pattern: Stroke[], extra?: Stroke, cycle?: number) => grooveComp(m, notes, tempo, pattern, SWUNG.has(style.family) ? swingRatio(tempo) : .5, extra, cycle)
+  const groove = (pattern: Stroke[], extra?: Stroke, cycle?: number) => grooveComp(m, notes, tempo, pattern, style.family === 'shuffle' ? swingRatio(tempo) : .5, extra, cycle)
   const brushes = !!style.brushes
   const e = m.energy ?? 0.55
   voiceMode = style.group === 'Jazz' || ['bossa', 'samba', 'latin', 'bolero', 'soul', 'funk', 'even8'].includes(style.family) ? 'jazz' : 'pop'

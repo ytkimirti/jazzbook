@@ -205,6 +205,10 @@ function rhythm(bars: MeasureInput[], figure: number[][], swing: number, swingFe
       for (const t of times) play(t)
     }
   }
+  return hits
+}
+
+function accentHits(hits: Stroke[], bars: MeasureInput[], swing: number) {
   // Match by chord span, not just clock time: never move a pickup
   // belonging to the next harmony into the current chord.
   for (const [bar, m] of bars.entries()) {
@@ -218,7 +222,6 @@ function rhythm(bars: MeasureInput[], figure: number[][], swing: number, swingFe
     hit.at = start + cue.beat
     hit.accent = true
   }
-  return hits
 }
 
 export function swingPianist(style: StyleDef, random: () => number) {
@@ -245,9 +248,12 @@ export function swingPianist(style: StyleDef, random: () => number) {
         .find(s => slots.every(x => Math.abs(x - s) >= 2))
       return extra === undefined ? slots : [...slots, extra].sort((a, b) => a - b)
     })
-    const hits = rhythm(bars, figure, bossa ? .5 : swing, style.family === 'swing')
+    const subdivision = bossa ? .5 : swing
+    const hits = rhythm(bars, figure, subdivision, style.family === 'swing')
     if (!hits.length) return []
     const line = voiceLine(hits, bars, ballad, last, random)
+    // Retiming must not change the hand position inherited by the solo.
+    accentHits(hits, bars, subdivision)
     // A phrase sits a little behind the ride. Move the hands together,
     // leaving a little more freedom on the swung eighths.
     const pocket = .005 + random() * .011

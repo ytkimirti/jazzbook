@@ -66,6 +66,8 @@ function align(chart: Bar[], form: number[], source: Bar[]) {
   // Pick one transposition and one bar offset for the whole form. A later
   // section with similar chords must not supply isolated hits in an earlier one.
   const alignments = new Map<string, Map<number, { bar: number; weight: number }>>()
+  const passes = new Map<number, number>()
+  for (const m of form) passes.set(m, (passes.get(m) ?? 0) + 1)
   // Require 12 of 16 roots to agree, with both halves matching on each cue.
   const shifts = new Uint8Array(12)
   for (let i = 0; i <= form.length - 8; i++) {
@@ -90,24 +92,30 @@ function align(chart: Bar[], form: number[], source: Bar[]) {
       const map = alignments.get(id) ?? new Map<number, { bar: number; weight: number }>()
       alignments.set(id, map)
       for (const [k, m] of window.entries()) {
-        const prev = map.get(m)
-        // A written repeat shares one cue: keep its first matched pass.
-        if (prev && (prev.bar !== j + k || prev.weight >= weight)) continue
+        // Match playback positions separately until we know every pass agrees.
+        if ((map.get(i + k)?.weight ?? 0) >= weight) continue
         if (chart[m][0] !== source[j + k][0]) continue
         if (a[m].every((x, h) => {
           const y = b[j + k][h]
           return x !== null && y !== null && (y + shift) % 12 === x
-        })) map.set(m, { bar: j + k, weight })
+        })) map.set(i + k, { bar: j + k, weight })
       }
     }
   }
-  let best = new Map<number, number>()
+  let best = new Map<number, number[]>()
   let quality = 0
   for (const map of alignments.values()) {
     const value = [...map.values()].reduce((n, x) => n + x.weight, 0)
     if (value > quality) {
       quality = value
-      best = new Map([...map].map(([m, v]) => [m, v.bar]))
+      best = new Map()
+      for (const [pos, v] of map) {
+        const m = form[pos]
+        const bars = best.get(m) ?? []
+        bars.push(v.bar)
+        best.set(m, bars)
+      }
+      for (const [m, bars] of best) if (bars.length !== passes.get(m)) best.delete(m)
     }
   }
   return { matches: best, quality }
@@ -115,7 +123,7 @@ function align(chart: Bar[], form: number[], source: Bar[]) {
 
 // A sustained offbeat, a marked accent or an entrance after silence is
 // worth catching. Passing eighths, triplets and ties aren't new cues.
-function cues(chart: Bar[], score: Score, matches: Map<number, number>) {
+function cues(chart: Bar[], score: Score, matches: Map<number, number[]>) {
   // A continuation is not silence before the first new attack in a bar.
   let held = 0
   const heldUntil = score.bars.map(([beats, , notes]) => {
@@ -124,8 +132,8 @@ function cues(chart: Bar[], score: Score, matches: Map<number, number>) {
     held = beats ? Math.max(0, held - beats) : 0
     return start
   })
-  const options = []
-  for (const [m, j] of matches) {
+  function accents(j: number) {
+    const slots = new Map<number, number>()
     const [beats, , notes] = score.bars[j]
     let end = heldUntil[j]
     for (const [i, [t, duration, marked]] of notes.entries()) {
@@ -140,7 +148,18 @@ function cues(chart: Bar[], score: Score, matches: Map<number, number>) {
       const release = (notes[i + 1]?.[0] ?? beats) - end >= .5 && i > 0
       if (!marked && !sync && !release && !entrance && rest < .5 && duration < 2) continue
       const priority = (marked ? 4 : 0) + (sync ? 3 : 0) + (release || entrance ? 1 : 0) + Math.min(rest, 1) + Math.min(duration, 2) / 2
-      options.push({ m, slot, priority })
+      slots.set(slot, priority)
+    }
+    return slots
+  }
+  const options = []
+  // The player addresses a written bar, so an accent must be important
+  // on every occurrence, including the return after a bridge.
+  for (const [m, bars] of matches) {
+    const passes = bars.map(accents)
+    for (const slot of passes[0].keys()) {
+      const priority = Math.min(...passes.map(pass => pass.get(slot) ?? 0))
+      if (priority > 0) options.push({ m, slot, priority })
     }
   }
   const selected = new Map<number, number>()
@@ -160,9 +179,13 @@ for (const [title, , , , , music, , , , id] of library.songs) {
   const ms = buildMeasures(parseMusic(music))
   const chart: Bar[] = ms.map(m => [['24', '34', '44', '54'].includes(m.time) ? m.beats : -1,
     resolvedChords(ms, m.index).map(c => [c.beat, c.chord?.root ?? null]), []])
-  const forms = [ms.map(m => m.index), expandForm(ms, { first: true, last: true })]
+  const written = ms.map(m => m.index)
+  const played = expandForm(ms, { first: true, last: true })
   let best = 0
-  for (const score of candidates) for (const form of forms) {
+  for (const score of candidates) {
+    // Do not fall back to the first pass of a through-written score when
+    // later passes disagree. A compressed score has just one set of bars.
+    const form = Math.abs(score.bars.length - played.length) < Math.abs(score.bars.length - written.length) ? played : written
     const { matches, quality } = align(chart, form, score.bars)
     if (matches.size < Math.max(6, chart.length * .35) || quality <= best) continue
     const hits = cues(chart, score, matches)

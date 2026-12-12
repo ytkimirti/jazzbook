@@ -814,6 +814,30 @@ describe('melody-aware comping', () => {
     expect(cues('Witchcraft').get(1)).toBe(3)
   })
 
+  test('a held note on the return vetoes the earlier beat-three accent', () => {
+    const tune = songs.find(s => s.title === 'All Or Nothing At All')!
+    expect(melodyCues(tune).size).toBeGreaterThan(0)
+    expect(melodyCues(tune).has(10)).toBe(false)
+  })
+
+  test('Con Alma follows the 12/8 shaker on the dotted beat', () => {
+    const tune = songs.find(s => s.title === 'Con Alma')!
+    const p = buildPerformance(tune, { ...settings, tempo: 110, repeats: 3 })
+    const start = p.visuals.find(v => v.measure === 8 && v.beat === 0)!.time
+    expect(p.events.some(e => e.kind === 'note' && e.track === 'chords' && Math.abs(e.time - start - 1.5 * 60 / 110) < .02)).toBe(true)
+  })
+
+  test('retiming the head leaves the piano hand position for the solo unchanged', () => {
+    const tune = songs.find(s => s.title === 'Confirmation')!
+    const solo = (song: Song) => {
+      const p = buildPerformance(song, { ...DEFAULT_SETTINGS, countIn: 'off', repeats: 3 })
+      const start = p.visuals.find(v => v.chorus === 1)!.time
+      const end = p.visuals.find(v => v.chorus === 2)!.time
+      return p.events.filter(e => e.kind === 'note' && e.track === 'chords' && e.time >= start && e.time < end)
+    }
+    expect(solo(tune)).toEqual(solo({ ...tune, id: 'my-copy' }))
+  })
+
   test('the pickup is not a full bar: catch the next entrance on beat two of bar two', () => {
     for (const transpose of [-5, 0, 4]) {
       const p = buildPerformance(leaves, { ...settings, transpose })

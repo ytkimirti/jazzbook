@@ -826,6 +826,21 @@ describe('melody-aware comping', () => {
     expect(cues.has(13) || cues.has(14)).toBe(false)
   })
 
+  test('a displaced bridge cannot override the opening key', () => {
+    const tune = songs.find(s => s.title === 'Yes And No')!
+    expect(melodyCues(tune).has(27)).toBe(false)
+  })
+
+  test('busy fast comping cannot revive a stroke that was too close to play', () => {
+    const tune = songs.find(s => s.title === 'Invitation')!
+    const counts = (song: Song) => {
+      const p = buildPerformance(song, { ...settings, tempo: 350, comping: 'busy', repeats: 3 })
+      return p.visuals.filter(v => v.beat === 0 && (v.measure === 0 || v.measure === 8) && v.chorus !== 1)
+        .map(v => p.events.filter(e => e.kind === 'note' && e.track === 'chords' && e.time >= v.time && e.time < v.time + 4 * 60 / 350).length)
+    }
+    expect(counts(tune)).toEqual(counts({ ...tune, id: 'my-copy' }))
+  })
+
   test('only piano and guitar follow the melody', () => {
     const tune = songs.find(s => s.title === 'Con Alma')!
     for (const chords of ['organ', 'strings', 'vibes']) {

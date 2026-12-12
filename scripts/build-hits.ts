@@ -82,6 +82,9 @@ function align(chart: Bar[], played: number[], source: Bar[]) {
         return x !== null && y !== null && (y + shift) % 12 === x
       }).length
     })
+    // Anchor the key before scoring later sections. A displaced cycle of
+    // fifths can otherwise look like an exact match in a different key.
+    if (agreement.slice(0, 8).reduce((n, x) => n + x, 0) <= 8) continue
     // Require a diverse eight-bar context with at least 12 of 16 roots
     // agreeing, and both halves of the accented bar matching exactly.
     const confirmed = new Set<number>()

@@ -1209,9 +1209,14 @@ function grooveComp(m: MeasureInput, out: NoteEvent[], tempo: number, pattern: S
     if (early && phrase[0].t >= early.t && !alreadyPlayed) {
       phrase.unshift({ t: ch.beat, d: early.t - ch.beat, v: .46 })
     }
-    // Fit the cue before measuring note lengths. Never retime a pushed
-    // change: the bass has already moved to the following harmony.
-    if (m.cue != null && !early && !alreadyPlayed) {
+    // Never retime a pushed change or a crowded phrase: moving either
+    // neighbor of a skipped strum could make that strum playable again.
+    const roomAt = (i: number) => {
+      const t = phrase[i].t
+      const cut = early && early.t > t ? early.t : end
+      return Math.min(phrase[i + 1]?.t ?? end, cut) - t
+    }
+    if (m.cue != null && !early && !alreadyPlayed && phrase.every((_, i) => !i || roomAt(i) >= minGap)) {
       const cue = catchMelody(m, phrase.map(h => h.t), swing, minGap)
       if (cue && (cue.index > 0 || cue.beat <= ch.beat + 1)) {
         phrase[cue.index].t = cue.beat
@@ -1220,8 +1225,7 @@ function grooveComp(m: MeasureInput, out: NoteEvent[], tempo: number, pattern: S
     }
     const notes = grooveVoice(m, ch.chord)
     for (const [i, hit] of phrase.entries()) {
-      const cut = early && early.t > hit.t ? early.t : end
-      const room = Math.min(phrase[i + 1]?.t ?? end, cut) - hit.t
+      const room = roomAt(i)
       // Don't squeeze a throwaway strum just before a change. At fast tempi
       // even a damped chord needs time for all the fingers to sound.
       if (i && room < minGap) continue

@@ -2,55 +2,79 @@
 
 # Jazzbook
 
-A free chord-chart player for jazz standards and more. It runs in the browser on iPhone, iPad and desktop, installs as an app, and works offline.
+[Open Jazzbook](https://jazzbook.app) to play along with jazz standards in your browser. Pick a tune, set the key and tempo, and follow the highlighted bars as the band plays. It’s free, works on phones, tablets and computers, and needs no account.
 
-**Live:** https://jazzbook.app · **Source:** https://github.com/ytkimirti/jazzbook
+![Autumn Leaves playing in G minor at 120 bpm, with the Jam Session Top 200 playlist on the left and the band mixer on the right](docs/screenshots/desktop.png)
 
-![Desktop: library, chart and player](docs/screenshots/desktop.png)
+## Practice a ii–V–I
 
-## What it does
+1. Open [All The Things You Are](https://jazzbook.app/#s=b1oah57d) and choose **Practice → Harmony**.
+2. Select **Loop bars 2–4** to repeat B♭m7, E♭7 and A♭maj7. Try playing just the thirds and sevenths shown in the harmonic map.
+3. Tap the chart to clear the loop. To repeat a different passage, drag across the bars. On a touchscreen, hold the first bar, then drag.
 
-- **2,300+ chord charts.** Chord changes only (no melodies or lyrics), decoded from the free community playlists in the open `irealb://` format, plus 101 standards the main playlists lack, picked from charts shared on the iReal Pro forums (`data/community-charts.json` links each one to its forum thread). Search, sort, favorites, playlists, recently viewed and edited.
-- **Playlists for jazz students.** 47 practice exercises written for Jazzbook (blues forms, ii-V-I and dominant workouts in all 12 keys, modal vamps, odd meters, rhythm changes and more), the Jam Session Top 200 ranked from twelve sources, the 57 standards from Open Studio's rapid-fire video, the top 100 most recorded standards and a list of first tunes for beginners.
-- **Charts that read like a real book.** Big condensed chord symbols with the flat raised and the quality stacked under it, repeat brackets, endings, codas, segnos, section boxes and time signatures. Crowded bars are measured and squeezed so nothing overlaps.
-- **Play-along backing.** Piano or guitar comping, bass, drums and an optional pad in 35 styles (swing, bossa, samba, latin, funk, waltz, ballad and more). Repeats, tempo, transpose, half or double bar length, count-in, metronome, reverb, embellished chords.
-- **Loop any bars.** Drag across bars (touch and hold, then drag, on a phone or tablet) to select them; play loops the selection until you tap the chart again.
-- **Real recorded sounds.** A sampled grand piano, upright bass and a recorded jazz kit with ride, hi-hats, snare, kick and hand percussion.
-- **Practice modes.** Raise the tempo every chorus, or move the key every chorus (up a half step, around the cycle of fourths, a random key, and so on).
-- **Easy transcription.** Write a chart as plain text (`[A] Cmaj7 | Am7 | Dm7 G7 |`) with a keypad for chords and symbols and a live preview next to it.
-- **Sharing.** Import and export `irealb://` links and playlists, share links, print or save as PDF, export MIDI and WAV.
-- **Chord diagrams** for piano, guitar and ukulele.
-- **Your data, your choice.** Everything works without an account and stays on your device. Optionally sign in to sync favorites, playlists, your songs and edits across devices, or back up everything to a file and restore it anywhere.
+<p align="center">
+  <img src="docs/screenshots/harmony.png" width="45%" alt="Harmony shows the thirds and sevenths of the ii–V–I in A-flat and a button to loop bars 2 to 4" />
+  <img src="docs/screenshots/phone.png" width="45%" alt="All The Things You Are on a phone with bars 2 to 4 highlighted during playback" />
+</p>
 
-<p align="center"><img src="docs/screenshots/phone.png" alt="Phone: song list and chart" width="640"></p>
+To find the same progression in other tunes, choose **Find by chords** on the home screen and enter `ii V I`. Jazzbook searches in every key.
 
-![Editor with live preview](docs/screenshots/editor.png)
+## Play along
 
-## Keyboard
+- **Find a tune.** Browse 2,500+ chord charts and exercises, including the Jam Session Top 200 and First Tunes for Beginners. The charts show chord changes only, without melodies or lyrics.
+- **Choose your part.** Select **I play…** on the home screen. Choose piano to hear just bass and drums, or trumpet to read a B♭ part. Adjust the mix, style, count-in and metronome in the player.
+- **Work up to tempo.** Increase the tempo each chorus, cycle through keys or hide the chords in memorize mode. **Reset** restores the song’s original tempo, key, repeats and style while keeping your chart edits.
+- **Check your progress.** Record an audio or video take to hear yourself with the band. Open **History** to see practice time, tempos and completed choruses.
 
-Press `?` for the shortcut guide. Use `/` or `Cmd/Ctrl+F` to search. Typing highlights the first result. Use `↑` or `↓` to browse without changing the open chart or stopping playback. `Enter` opens the highlighted chart; `Space` plays or stops it.
+## Write charts and share a set
 
-Changed the tempo, key, repeats or style? **Reset** in the chart toolbar (or **Reset Song Settings** in the song menu) restores all four for just that song. Chart edits and global band settings stay intact.
+Type a chart as plain text or use the chord keypad. The preview updates as you write. For example, `[A] 4/4 Cmaj7 | Am7 | Dm7 G7 | Cmaj7 |` puts two chords in the third bar.
 
-In the song list, `Home`, `End`, `Page Up` and `Page Down` jump through results. Hold Shift to extend a selection. `Shift+F10` opens song actions. In your own unfiltered playlist, `Alt+↑` and `Alt+↓` reorder the open song.
+![Blue Bossa in the editor, with the chord keypad and plain text on the left and the chart preview on the right](docs/screenshots/editor.png)
 
-`Space` plays or stops, `+` and `-` transpose, and `[` and `]` change the tempo by 5 bpm. Use `F` for favorites, `M` for memorize mode, `E` to edit and `Cmd/Ctrl+S` to save.
+- **Bring your own music.** Paste an `irealb://` link to import a song or playlist. To read a PDF or image alongside the backing, open **Practice → Sheet music**.
+- **Share a setlist.** Open a playlist and choose **Share**. Anyone with the link can open the songs in order without signing in. Choose **Perform** for a full-screen chart.
+- **Share a practice session.** Use **Practice → Share practice session** to send a tune with your loop, tempo, key and mix. You can also print a chart, save it as a PDF or export the backing as MIDI or WAV.
 
-## Develop
+## Offline use and sync
+
+You can install Jazzbook from your browser. Open it online first and give the instrument samples time to download before practicing offline.
+
+Jazzbook saves your library on this device. Use **Settings** to back it up to a file or sign in to sync favorites, playlists, songs and edits across devices. Recordings and attached sheet music stay on the device. [Privacy details](https://jazzbook.app/privacy)
+
+## Keyboard shortcuts
+
+| Action | Keys |
+| --- | --- |
+| Search | `/`, `Ctrl+F` or `⌘F` |
+| Browse results without interrupting playback | `↑` or `↓`, then `Enter` to open |
+| Play or stop | `Space` |
+| Transpose by a semitone | `-` or `+` |
+| Change tempo by 5 bpm | `[` or `]` |
+| Toggle favorite or memorize mode | `F` or `M`, respectively |
+| Edit and save a chart | `E`, then `Ctrl+S` or `⌘S` |
+| Show all shortcuts | `?` |
+
+## Run locally
+
+Jazzbook uses React, TypeScript, Vite and Web Audio. The repository includes the chart library and samples. You can run the player and editor without credentials.
 
 ```sh
 bun install
-bun run dev        # dev server, with /api served from api/ (needs .env.local for sign-in and sync)
-bun test           # form, timing and round-trip checks over the whole library
-bun run build      # typecheck and production build
+bun run dev
 ```
 
-- Library data: `bun scripts/build-data.ts <saved main-playlists.html>` writes `public/data/library.json`. Built-in song ids are hashes of title and composer, so rebuilding keeps favorites and edits. The exercises (`src/data/exercises.ts`, plain-text charts) and the built-in playlists (`src/data/playlists.ts`, titles matched to the library) are added on every build; `bun scripts/build-data.ts --playlists` refreshes just those. Both also write the charts in `data/community-charts.json` (replacing the copies from the last build); `src/lib/community.test.ts` checks them.
-- Instrument and drum samples: `bun scripts/build-samples.ts` downloads, trims and encodes them into `public/samples/` (needs ffmpeg and unzip).
-- Stack: Vite, React, TypeScript, Web Audio. User data lives in IndexedDB and syncs between open tabs.
-- Optional accounts and sync: Clerk for sign-in (loaded from Clerk's CDN only to sign in or out, for the account screens, and for a sync request's session token; a signed-in device runs from the account it saved, offline too) and a Vercel Function, `api/sync.ts`, that stores each account's data in Upstash Redis. Local dev reads `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `VITE_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` from `.env.local` (`vercel -Q ~/.vercel-ytkimirti env pull .env.local`); `bun run dev -- --port 4565` then serves the app and `/api/sync` together. Sync design notes are at the top of `src/sync/session.ts`, `src/sync/schema.ts` and `src/sync/engine.ts`.
-- Backup: Settings > Back up my data writes a versioned JSON file; Restore from file merges it in or replaces local data.
-- Deploy: Vercel, personal account (`vercel -Q ~/.vercel-ytkimirti deploy --prod`).
+Run `bun test --timeout 30000` for the test suite, including checks across the full library. Run `bun run build` to typecheck and build for production.
+
+### Optional sign-in and sync
+
+The Vite dev server also serves the functions in [api/](api/). To test sign-in, set `VITE_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` in `.env.local`. For sync, use `JB_MEMORY_STORE=1` for temporary local storage or set `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` for persistent storage. Restart the dev server after changing these values.
+
+### Rebuild the library and sounds
+
+- `bun scripts/build-data.ts --playlists` refreshes [exercises](src/data/exercises.ts), [playlists](src/data/playlists.ts) and [community charts](data/community-charts.json) in [the bundled library](public/data/library.json). Each community chart links to its source on the iReal Pro forums.
+- `bun scripts/build-data.ts main-playlists.html` rebuilds the full library from a saved HTML page containing the community’s `irealb://` playlist links.
+- `bun scripts/build-samples.ts` downloads and encodes missing instrument samples. It requires FFmpeg and unzip.
 
 ## Credits
 
@@ -64,4 +88,4 @@ bun run build      # typecheck and production build
 
 ## License
 
-The code is MIT licensed (see `LICENSE`). The sounds and the font keep their own licenses, listed under Credits.
+The code is licensed under the [MIT License](LICENSE). The sounds and the font keep their own licenses, listed under Credits.

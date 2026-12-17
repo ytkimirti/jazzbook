@@ -34,6 +34,8 @@ export interface AppPrefs {
   sort: { key: 'title' | 'composer' | 'style' | 'key'; dir: 1 | -1 }
   play: PlaySettings
   diagrams: 'off' | 'piano' | 'guitar' | 'ukulele' | 'live'
+  /** piano, guitar and ukulele diagrams in a window over the chart instead of under it */
+  diagramsFloating: boolean
   spelling: Spelling
   /** chords by letter or as degrees of the key */
   chordNames: ChordNames
@@ -77,6 +79,7 @@ const DEFAULT_PREFS: AppPrefs = {
   sort: { key: 'title', dir: 1 },
   play: DEFAULT_SETTINGS,
   diagrams: 'off',
+  diagramsFloating: false,
   spelling: 'auto',
   chordNames: 'letters',
   memorize: false,
@@ -240,6 +243,7 @@ export function mergePrefs(saved: SavedPrefs | undefined): AppPrefs {
   if (!CLICK_SOUNDS.some((c) => c.id === play.click2)) play.click2 = DEFAULT_SETTINGS.click2
   const merged = { ...DEFAULT_PREFS, ...prefs, play, version: DEFAULT_PREFS.version }
   if (!Object.hasOwn(TRANSPOSING, merged.instrument)) merged.instrument = DEFAULT_PREFS.instrument
+  if (typeof merged.diagramsFloating !== 'boolean') merged.diagramsFloating = DEFAULT_PREFS.diagramsFloating
   if (typeof merged.leftHanded !== 'boolean') merged.leftHanded = DEFAULT_PREFS.leftHanded
   if (merged.guitarVoicings !== 'jazz' && merged.guitarVoicings !== 'open') merged.guitarVoicings = DEFAULT_PREFS.guitarVoicings
   return merged

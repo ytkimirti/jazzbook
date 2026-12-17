@@ -15,6 +15,7 @@ import { effectiveTempo, resolveStyle } from './audio/engine'
 import { AccountSettings } from './components/AccountSettings'
 import { ChartView } from './components/ChartView'
 import { ChordDiagram } from './components/ChordDiagram'
+import { FloatingDiagrams } from './components/FloatingDiagrams'
 import { Editor } from './components/Editor'
 import { ForumResults, libraryTitles } from './components/ForumSearch'
 import { canInstall, InstallHint, installLabel, shouldAutoShow } from './components/InstallHint'
@@ -543,6 +544,14 @@ export default function App() {
     }
     return [...seen.values()]
   }, [song, shownTranspose, diagramKind, ps.playing, prefs.spelling])
+
+  const diagrams = diagramKind && (
+    <div className="diagrams">
+      {(ps.playing ? (currentChord ? [currentChord] : []) : uniqueChords).map((c, i) => (
+        <ChordDiagram key={i + c.root + c.quality + (c.bass ?? '')} chord={c} kind={diagramKind} leftHanded={prefs.leftHanded} voicings={prefs.guitarVoicings} onPlay={(notes) => void player.preview(notes.map((n) => n - writtenShift), 'piano')} />
+      ))}
+    </div>
+  )
 
   const onCellTap = useCallback(
     (cell: number) => {
@@ -1644,14 +1653,13 @@ export default function App() {
               onClearSelection={onClearSelection}
               styleLabel={styleLabel}
             />
-            {diagramKind && (
-              <div className="diagrams">
-                {(ps.playing ? (currentChord ? [currentChord] : []) : uniqueChords).map((c, i) => (
-                  <ChordDiagram key={i + c.root + c.quality + (c.bass ?? '')} chord={c} kind={diagramKind} leftHanded={prefs.leftHanded} voicings={prefs.guitarVoicings} onPlay={(notes) => void player.preview(notes.map((n) => n - writtenShift), 'piano')} />
-                ))}
-              </div>
-            )}
+            {diagramKind && !prefs.diagramsFloating && diagrams}
           </div>
+          {diagramKind && prefs.diagramsFloating && (
+            <FloatingDiagrams single={ps.playing} onDock={() => setPrefs((p) => ({ ...p, diagramsFloating: false }))}>
+              {diagrams}
+            </FloatingDiagrams>
+          )}
           {!layout.playerDocked && overlay !== 'player' && (
             <div className="mobile-player">
               <Transport song={song} settings={settings} onChange={changeSettings} onPlay={() => play()} onStop={stop} playing={ps.playing} loading={ps.loading} visual={visual} />
@@ -1783,7 +1791,9 @@ export default function App() {
           x={diagramMenu.x}
           y={diagramMenu.y}
           value={prefs.diagrams}
+          floating={prefs.diagramsFloating}
           onPick={(diagrams) => setPrefs((p) => ({ ...p, diagrams }))}
+          onFloating={(diagramsFloating) => setPrefs((p) => ({ ...p, diagramsFloating }))}
           onClose={(refocus) => {
             setDiagramMenu(null)
             if (refocus) diagramBtn.current?.focus()
@@ -2180,7 +2190,7 @@ function NavIcon({ kind }: { kind: string }) {
 }
 
 /** picks how chord diagrams show: every choice listed, the current one checked */
-function DiagramMenu({ x, y, value, onPick, onClose }: { x: number; y: number; value: AppPrefs['diagrams']; onPick: (mode: AppPrefs['diagrams']) => void; onClose: (refocus: boolean) => void }) {
+function DiagramMenu({ x, y, value, floating, onPick, onFloating, onClose }: { x: number; y: number; value: AppPrefs['diagrams']; floating: boolean; onPick: (mode: AppPrefs['diagrams']) => void; onFloating: (on: boolean) => void; onClose: (refocus: boolean) => void }) {
   // x is the button's right edge: the menu lines up under it
   const [ref, pos] = useOnScreen<HTMLDivElement>(x, y, [], true)
   useMenuKeys(ref, () => onClose(true))
@@ -2205,6 +2215,22 @@ function DiagramMenu({ x, y, value, onPick, onClose }: { x: number; y: number; v
             <span className="menu-text">{DIAGRAM_LABELS[mode]}</span>
           </button>
         ))}
+        <hr />
+        {/* the live voicing is a strip across the chart already; the window holds piano, guitar and ukulele diagrams */}
+        <button
+          role="menuitemcheckbox"
+          aria-checked={floating}
+          disabled={value === 'off' || value === 'live'}
+          onClick={() => {
+            onFloating(!floating)
+            onClose(true)
+          }}
+        >
+          <span className="menu-check" aria-hidden>
+            {floating ? '✓' : ''}
+          </span>
+          <span className="menu-text">Floating window</span>
+        </button>
       </div>
     </>
   )

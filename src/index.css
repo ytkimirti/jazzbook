@@ -1861,6 +1861,124 @@ svg.bar.repeat-close {
 .key.on {
   fill: var(--accent);
 }
+/* chord diagrams in a window anywhere over the app: the diagrams grow with it */
+.diagram-float {
+  position: fixed;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  background: var(--pane);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+[data-theme='light'] .diagram-float {
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16);
+}
+.diagram-float-bar {
+  flex: none;
+  position: relative;
+  height: 22px;
+  cursor: grab;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.diagram-float-bar:active {
+  cursor: grabbing;
+}
+.diagram-float-bar:focus-visible,
+.diagram-float-resize:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.diagram-float-grip {
+  width: 36px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--muted);
+  opacity: 0.5;
+}
+.diagram-float-dock {
+  position: absolute;
+  right: 3px;
+  top: 1px;
+  width: 20px;
+  height: 20px;
+  padding: 2px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.diagram-float-dock:hover {
+  color: var(--ink);
+  background: var(--select);
+}
+.diagram-float-dock svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.diagram-float-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  container-type: size;
+  padding: 0 8px 8px;
+}
+.diagram-float .diagrams {
+  max-width: none;
+  margin: 0;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(96px, 30cqw)), 1fr));
+}
+.diagram-float .diagrams:has(.keyboard) {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(160px, 46cqw)), 1fr));
+}
+.diagram-float .diagram-name {
+  font-size: clamp(15px, 6cqw, 30px);
+}
+.diagram-float .fretboard,
+.diagram-float .keyboard {
+  max-width: none;
+}
+/* while playing: the one sounding chord fills the window */
+.diagram-float.single .diagrams {
+  display: flex;
+  height: 100%;
+}
+.diagram-float.single .diagram {
+  flex: 1;
+  min-height: 0;
+  padding: 8px;
+}
+.diagram-float.single .diagram-name {
+  flex: none;
+  font-size: clamp(17px, 14cqmin, 72px);
+}
+.diagram-float.single .fretboard,
+.diagram-float.single .keyboard {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  height: auto;
+  aspect-ratio: auto;
+}
+.diagram-float-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 18px;
+  height: 18px;
+  cursor: nwse-resize;
+  touch-action: none;
+  border-bottom-right-radius: 12px;
+  background: linear-gradient(135deg, transparent 50%, var(--muted) 50%, var(--muted) 58%, transparent 58%, transparent 70%, var(--muted) 70%, var(--muted) 78%, transparent 78%);
+  opacity: 0.6;
+}
 .live-voicing {
   --bass-color: #e89f34;
   width: min(calc(100% - 28px), 900px);
@@ -2915,6 +3033,7 @@ input.range::-moz-range-thumb {
   .chart-toolbar,
   .mobile-player,
   .diagrams,
+  .diagram-float,
   .live-voicing,
   .section-cue-anchor,
   .chord-peek,
@@ -3505,6 +3624,13 @@ input.range::-moz-range-thumb {
   font-size: 11px;
 }
 
+.menu button:disabled,
+.menu button:disabled:hover {
+  opacity: 0.45;
+  background: none;
+  color: inherit;
+  cursor: default;
+}
 .menu hr {
   border: 0;
   border-top: 1px solid var(--line);
